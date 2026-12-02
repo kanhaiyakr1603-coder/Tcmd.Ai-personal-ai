@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <radialGradient id="round-app-bg" cx="32%" cy="24%" r="78%">
+      <stop offset="0%" stop-color="#152B5C" />
+      <stop offset="100%" stop-color="#0B1736" />
+    </radialGradient>
+    <linearGradient id="round-app-ring" x1="12%" y1="8%" x2="88%" y2="92%">
+      <stop offset="0%" stop-color="#F0F9FF" stop-opacity="0.92" />
+      <stop offset="50%" stop-color="#93C5FD" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.80" />
+    </linearGradient>
+    <linearGradient id="app-ice" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#F0F9FF" />
+      <stop offset="55%" stop-color="#7DD3FC" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+    <linearGradient id="app-mid" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#7DD3FC" />
+      <stop offset="100%" stop-color="#0284C7" />
+    </linearGradient>
+    <linearGradient id="app-deep" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#60A5FA" />
+    </linearGradient>
+  </defs>
+
+  <circle cx="256" cy="256" r="242" fill="url(#round-app-bg)" />
+  <circle cx="256" cy="256" r="232" stroke="url(#round-app-ring)" stroke-width="13" />
+  <circle cx="256" cy="256" r="204" stroke="#F0F9FF" stroke-opacity="0.16" stroke-width="4" />
+
+  <g transform="translate(256 256) scale(2.95) translate(-60 -60)">
+    <g transform="translate(32 32) rotate(45)"><path d="M0 -13.5 L3.4 -3.4 L13.5 0 L3.4 3.4 L0 13.5 L-3.4 3.4 L-13.5 0 L-3.4 -3.4 Z" fill="#BAE6FD" /></g>
+    <g transform="translate(88 32) rotate(45)"><path d="M0 -13.5 L3.4 -3.4 L13.5 0 L3.4 3.4 L0 13.5 L-3.4 3.4 L-13.5 0 L-3.4 -3.4 Z" fill="#BAE6FD" /></g>
+    <g transform="translate(88 88) rotate(45)"><path d="M0 -13.5 L3.4 -3.4 L13.5 0 L3.4 3.4 L0 13.5 L-3.4 3.4 L-13.5 0 L-3.4 -3.4 Z" fill="#60A5FA" /></g>
+    <g transform="translate(32 88) rotate(45)"><path d="M0 -13.5 L3.4 -3.4 L13.5 0 L3.4 3.4 L0 13.5 L-3.4 3.4 L-13.5 0 L-3.4 -3.4 Z" fill="#60A5FA" /></g>
+
+    <polygon points="60,5 46.5,46.5 53,53 60,33.5" fill="url(#app-ice)" />
+    <polygon points="60,5 60,33.5 67,53 73.5,46.5" fill="url(#app-mid)" />
+    <polygon points="5,60 46.5,46.5 53,53 33.5,60" fill="url(#app-ice)" />
+    <polygon points="5,60 33.5,60 53,67 46.5,73.5" fill="url(#app-mid)" />
+    <polygon points="115,60 73.5,46.5 67,53 86.5,60" fill="url(#app-ice)" />
+    <polygon points="115,60 86.5,60 67,67 73.5,73.5" fill="url(#app-deep)" />
+    <polygon points="60,115 46.5,73.5 53,67 60,86.5" fill="url(#app-mid)" />
+    <polygon points="60,115 60,86.5 67,67 73.5,73.5" fill="url(#app-deep)" />
+  </g>
+</svg>

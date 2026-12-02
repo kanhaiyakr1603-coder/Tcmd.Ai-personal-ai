@@ -1,0 +1,613 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Phase 3: Hardened Global Primitives
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function hasUserProfile(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isPriority(val) {
+      return val in ['MOST_IMP', 'IMP', 'MID', 'LESS', 'LEAST'];
+    }
+
+    // =========================================================================
+    // Pillar 2: Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'assistantName', 'schemaVersion', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'displayName', 'studentGoal', 'assistantName', 'schemaVersion', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.displayName, 1, 80)
+        && (!('studentGoal' in data) || isBoundedString(data.studentGoal, 0, 200))
+        && isBoundedString(data.assistantName, 1, 40)
+        && data.schemaVersion is number && data.schemaVersion >= 1 && data.schemaVersion <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateIdentity(data) {
+      return data.keys().hasAll(['ownerId', 'consentMemory', 'consentAnalytics', 'consentLocation', 'consentVoiceHistory', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'email', 'consentMemory', 'consentAnalytics', 'consentLocation', 'consentVoiceHistory', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && (!('email' in data) || isBoundedString(data.email, 0, 160))
+        && data.consentMemory is bool
+        && data.consentAnalytics is bool
+        && data.consentLocation is bool
+        && data.consentVoiceHistory is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPreferences(data) {
+      return data.keys().hasAll(['ownerId', 'wakeUpTime', 'sleepTime', 'themeMode', 'aiProvider', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'wakeUpTime', 'sleepTime', 'breakMinutes', 'themeMode', 'accentTheme', 'aiProvider', 'settingsPayload', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.wakeUpTime, 1, 10)
+        && isBoundedString(data.sleepTime, 1, 10)
+        && (!('breakMinutes' in data) || (data.breakMinutes is number && data.breakMinutes >= 0 && data.breakMinutes <= 120))
+        && data.themeMode in ['light', 'dark']
+        && (!('accentTheme' in data) || data.accentTheme in ['navy', 'emerald', 'indigo', 'amber'])
+        && data.aiProvider in ['gemini', 'claude', 'grok']
+        && (!('settingsPayload' in data) || data.settingsPayload is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTaskRecord(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'category', 'priority', 'estimatedMinutes', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'description', 'category', 'priority', 'estimatedMinutes', 'actualMinutes', 'status', 'preferredStartTime', 'postponeCount', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.name, 1, 160)
+        && (!('description' in data) || isBoundedString(data.description, 0, 1000))
+        && isBoundedString(data.category, 1, 60)
+        && isPriority(data.priority)
+        && data.estimatedMinutes is number && data.estimatedMinutes >= 1 && data.estimatedMinutes <= 720
+        && (!('actualMinutes' in data) || (data.actualMinutes is number && data.actualMinutes >= 0 && data.actualMinutes <= 1440))
+        && data.status in ['pending', 'in_progress', 'completed', 'missed', 'skipped', 'cancelled']
+        && (!('preferredStartTime' in data) || isBoundedString(data.preferredStartTime, 0, 10))
+        && (!('postponeCount' in data) || (data.postponeCount is number && data.postponeCount >= 0 && data.postponeCount <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTaskHistoryEntry(data) {
+      return data.keys().hasAll(['ownerId', 'taskId', 'taskName', 'priority', 'eventType', 'plannedMinutes', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'taskId', 'taskName', 'category', 'priority', 'eventType', 'plannedMinutes', 'actualMinutes', 'reason', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.taskId)
+        && isBoundedString(data.taskName, 1, 160)
+        && (!('category' in data) || isBoundedString(data.category, 0, 60))
+        && isPriority(data.priority)
+        && data.eventType in ['completed', 'postponed', 'skipped', 'cancelled', 'missed', 'created']
+        && data.plannedMinutes is number && data.plannedMinutes >= 0 && data.plannedMinutes <= 1440
+        && (!('actualMinutes' in data) || (data.actualMinutes is number && data.actualMinutes >= 0 && data.actualMinutes <= 1440))
+        && (!('reason' in data) || isBoundedString(data.reason, 0, 300))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRoutineHistoryEntry(data) {
+      return data.keys().hasAll(['ownerId', 'summary', 'simulatedStart', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'summary', 'simulatedStart', 'protectedCount', 'skippedCount', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.summary, 1, 400)
+        && isBoundedString(data.simulatedStart, 1, 10)
+        && (!('protectedCount' in data) || (data.protectedCount is number && data.protectedCount >= 0 && data.protectedCount <= 100))
+        && (!('skippedCount' in data) || (data.skippedCount is number && data.skippedCount >= 0 && data.skippedCount <= 100))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDailyActivityLog(data) {
+      return data.keys().hasAll(['ownerId', 'date', 'productivityScore', 'studyHours', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'date', 'productivityScore', 'studyHours', 'mostImpRate', 'screenTimeMinutes', 'distractingMinutes', 'wakeUpHour', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.date, 1, 20)
+        && data.productivityScore is number && data.productivityScore >= 0 && data.productivityScore <= 100
+        && data.studyHours is number && data.studyHours >= 0 && data.studyHours <= 24
+        && (!('mostImpRate' in data) || (data.mostImpRate is number && data.mostImpRate >= 0 && data.mostImpRate <= 100))
+        && (!('screenTimeMinutes' in data) || (data.screenTimeMinutes is number && data.screenTimeMinutes >= 0 && data.screenTimeMinutes <= 1440))
+        && (!('distractingMinutes' in data) || (data.distractingMinutes is number && data.distractingMinutes >= 0 && data.distractingMinutes <= 1440))
+        && (!('wakeUpHour' in data) || (data.wakeUpHour is number && data.wakeUpHour >= 0 && data.wakeUpHour <= 24))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudySessionLog(data) {
+      return data.keys().hasAll(['ownerId', 'taskName', 'plannedMinutes', 'completedMinutes', 'interrupted', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'taskName', 'plannedMinutes', 'completedMinutes', 'interrupted', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.taskName, 1, 160)
+        && data.plannedMinutes is number && data.plannedMinutes >= 1 && data.plannedMinutes <= 720
+        && data.completedMinutes is number && data.completedMinutes >= 0 && data.completedMinutes <= 720
+        && data.interrupted is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLearningProgressRecord(data) {
+      return data.keys().hasAll(['ownerId', 'goal', 'masteryPercent', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'goal', 'masteryPercent', 'quizAccuracyPercent', 'weakTopics', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.goal, 1, 140)
+        && data.masteryPercent is number && data.masteryPercent >= 0 && data.masteryPercent <= 100
+        && (!('quizAccuracyPercent' in data) || (data.quizAccuracyPercent is number && data.quizAccuracyPercent >= 0 && data.quizAccuracyPercent <= 100))
+        && (!('weakTopics' in data) || (data.weakTopics is list && data.weakTopics.size() <= 20 && (data.weakTopics.size() == 0 || data.weakTopics[0] is string)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHealthLifestyleLog(data) {
+      return data.keys().hasAll(['ownerId', 'date', 'waterGlasses', 'dietType', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'date', 'waterGlasses', 'waterTarget', 'dietType', 'wellnessCompletedCount', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.date, 1, 20)
+        && data.waterGlasses is number && data.waterGlasses >= 0 && data.waterGlasses <= 40
+        && (!('waterTarget' in data) || (data.waterTarget is number && data.waterTarget >= 1 && data.waterTarget <= 40))
+        && data.dietType in ['veg', 'non_veg', 'vegan']
+        && (!('wellnessCompletedCount' in data) || (data.wellnessCompletedCount is number && data.wellnessCompletedCount >= 0 && data.wellnessCompletedCount <= 50))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScreenTimeRecord(data) {
+      return data.keys().hasAll(['ownerId', 'appName', 'category', 'dailyLimitMinutes', 'usedTodayMinutes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'appName', 'category', 'dailyLimitMinutes', 'usedTodayMinutes', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.appName, 1, 80)
+        && data.category in ['Social', 'Video', 'Gaming', 'Study', 'Other']
+        && data.dailyLimitMinutes is number && data.dailyLimitMinutes >= 1 && data.dailyLimitMinutes <= 1440
+        && data.usedTodayMinutes is number && data.usedTodayMinutes >= 0 && data.usedTodayMinutes <= 1440
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGoalMilestone(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'category', 'progressPercent', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'category', 'targetDate', 'progressPercent', 'status', 'milestones', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.title, 1, 160)
+        && isBoundedString(data.category, 1, 60)
+        && (!('targetDate' in data) || isBoundedString(data.targetDate, 0, 20))
+        && data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100
+        && data.status in ['active', 'achieved', 'paused']
+        && (!('milestones' in data) || (data.milestones is list && data.milestones.size() <= 20 && (data.milestones.size() == 0 || data.milestones[0] is map)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiConversationEntry(data) {
+      return data.keys().hasAll(['ownerId', 'role', 'content', 'source', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'role', 'content', 'provider', 'source', 'actionTaken', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.role in ['user', 'assistant']
+        && isBoundedString(data.content, 1, 4000)
+        && (!('provider' in data) || isBoundedString(data.provider, 0, 30))
+        && data.source in ['text', 'voice']
+        && (!('actionTaken' in data) || isBoundedString(data.actionTaken, 0, 200))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPersonalMemory(data) {
+      return data.keys().hasAll(['ownerId', 'category', 'title', 'content', 'memoryScope', 'confidence', 'evidenceCount', 'source', 'pinned', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'category', 'title', 'content', 'memoryScope', 'confidence', 'evidenceCount', 'source', 'pinned', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.category in ['habit', 'productivity', 'study_time', 'duration', 'distraction', 'procrastination', 'learning', 'sleep', 'goal', 'preference']
+        && isBoundedString(data.title, 1, 140)
+        && isBoundedString(data.content, 1, 600)
+        && data.memoryScope in ['long_term', 'temporary']
+        && data.confidence is number && data.confidence >= 0 && data.confidence <= 1
+        && data.evidenceCount is number && data.evidenceCount >= 1 && data.evidenceCount <= 100000
+        && data.source in ['auto_extracted', 'user_entered', 'audit_learned']
+        && data.pinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPredictionRecord(data) {
+      return data.keys().hasAll(['ownerId', 'category', 'title', 'predictionText', 'evidenceSummary', 'confidence', 'outcome', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'category', 'title', 'predictionText', 'evidenceSummary', 'confidence', 'predictedValue', 'actualValue', 'outcome', 'userFeedback', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.category in ['task_duration', 'study_window', 'routine_risk', 'procrastination', 'break_cadence', 'revision_need', 'habit_shift']
+        && isBoundedString(data.title, 1, 140)
+        && isBoundedString(data.predictionText, 1, 500)
+        && isBoundedString(data.evidenceSummary, 1, 400)
+        && data.confidence is number && data.confidence >= 0 && data.confidence <= 1
+        && (!('predictedValue' in data) || isBoundedString(data.predictedValue, 0, 120))
+        && (!('actualValue' in data) || isBoundedString(data.actualValue, 0, 120))
+        && data.outcome in ['pending', 'accurate', 'partially_accurate', 'inaccurate']
+        && (!('userFeedback' in data) || isBoundedString(data.userFeedback, 0, 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFeedbackCorrection(data) {
+      return data.keys().hasAll(['ownerId', 'targetType', 'targetId', 'verdict', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'targetType', 'targetId', 'verdict', 'note', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.targetType in ['prediction', 'memory', 'recommendation', 'schedule', 'chat']
+        && isValidId(data.targetId)
+        && data.verdict in ['accepted', 'rejected', 'corrected']
+        && (!('note' in data) || isBoundedString(data.note, 0, 400))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLogEntry(data) {
+      return data.keys().hasAll(['ownerId', 'entityType', 'entityId', 'field', 'previousValue', 'newValue', 'changeSource', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'entityType', 'entityId', 'field', 'previousValue', 'newValue', 'changeSource', 'summary', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.entityType, 1, 60)
+        && isValidId(data.entityId)
+        && isBoundedString(data.field, 1, 80)
+        && isBoundedString(data.previousValue, 0, 300)
+        && isBoundedString(data.newValue, 0, 300)
+        && data.changeSource in ['user_ui', 'voice_command', 'ai_suggestion', 'adaptive_scheduler', 'system_migration']
+        && isBoundedString(data.summary, 1, 300)
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // Phase 4: Master User Document & 16 Isolated Subcollections
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'studentGoal', 'assistantName', 'schemaVersion', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 1. PII-Isolated Identity & Consent (Pillar 6)
+      match /private/{docId} {
+        allow get: if isOwner(userId) && docId == 'identity';
+        allow list: if false;
+        allow create: if isOwner(userId)
+          && docId == 'identity'
+          && isValidPrivateIdentity(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+        allow update: if isOwner(userId)
+          && docId == 'identity'
+          && isValidPrivateIdentity(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'consentMemory', 'consentAnalytics', 'consentLocation', 'consentVoiceHistory', 'updatedAt'])
+          && hasUserProfile(userId);
+        allow delete: if isOwner(userId) && docId == 'identity';
+      }
+
+      // 2. Preferences & Permissions
+      match /preferences/{docId} {
+        allow get: if isOwner(userId) && docId == 'main';
+        allow list: if false;
+        allow create: if isOwner(userId)
+          && docId == 'main'
+          && isValidUserPreferences(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+        allow update: if isOwner(userId)
+          && docId == 'main'
+          && isValidUserPreferences(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['wakeUpTime', 'sleepTime', 'breakMinutes', 'themeMode', 'accentTheme', 'aiProvider', 'settingsPayload', 'updatedAt'])
+          && hasUserProfile(userId);
+        allow delete: if isOwner(userId) && docId == 'main';
+      }
+
+      // 3. Tasks
+      match /tasks/{taskId} {
+        allow get: if isOwner(userId) && isValidId(taskId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(taskId)
+          && isValidTaskRecord(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+        allow update: if isOwner(userId)
+          && isValidId(taskId)
+          && isValidTaskRecord(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'category', 'priority', 'estimatedMinutes', 'actualMinutes', 'status', 'preferredStartTime', 'postponeCount', 'updatedAt'])
+          && hasUserProfile(userId);
+        allow delete: if isOwner(userId) && isValidId(taskId);
+      }
+
+      // 4. Task History (Append-Only)
+      match /task_history/{historyId} {
+        allow get: if isOwner(userId) && isValidId(historyId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(historyId)
+          && isValidTaskHistoryEntry(incoming())
+          && incoming().createdAt == request.time
+          && hasUserProfile(userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(historyId);
+      }
+
+      // 5. Routine History (Append-Only)
+      match /routine_history/{routineId} {
+        allow get: if isOwner(userId) && isValidId(routineId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(routineId)
+          && isValidRoutineHistoryEntry(incoming())
+          && incoming().createdAt == request.time
+          && hasUserProfile(userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(routineId);
+      }
+
+      // 6. Daily Activity Logs
+      match /daily_activity_logs/{dateId} {
+        allow get: if isOwner(userId) && isValidId(dateId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(dateId)
+          && isValidDailyActivityLog(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+        allow update: if isOwner(userId)
+          && isValidId(dateId)
+          && isValidDailyActivityLog(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['productivityScore', 'studyHours', 'mostImpRate', 'screenTimeMinutes', 'distractingMinutes', 'wakeUpHour', 'updatedAt'])
+          && hasUserProfile(userId);
+        allow delete: if isOwner(userId) && isValidId(dateId);
+      }
+
+      // 7. Study Sessions (Append-Only)
+      match /study_sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(sessionId)
+          && isValidStudySessionLog(incoming())
+          && incoming().createdAt == request.time
+          && hasUserProfile(userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(sessionId);
+      }
+
+      // 8. Learning Progress
+      match /learning_progress/{pathId} {
+        allow get: if isOwner(userId) && isValidId(pathId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(pathId)
+          && isValidLearningProgressRecord(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+        allow update: if isOwner(userId)
+          && isValidId(pathId)
+          && isValidLearningProgressRecord(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['goal', 'masteryPercent', 'quizAccuracyPercent', 'weakTopics', 'updatedAt'])
+          && hasUserProfile(userId);
+        allow delete: if isOwner(userId) && isValidId(pathId);
+      }
+
+      // 9. Health & Lifestyle Logs
+      match /health_logs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(logId)
+          && isValidHealthLifestyleLog(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+        allow update: if isOwner(userId)
+          && isValidId(logId)
+          && isValidHealthLifestyleLog(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['waterGlasses', 'waterTarget', 'dietType', 'wellnessCompletedCount', 'updatedAt'])
+          && hasUserProfile(userId);
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+
+      // 10. Screen-Time Records
+      match /screen_time_records/{recordId} {
+        allow get: if isOwner(userId) && isValidId(recordId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(recordId)
+          && isValidScreenTimeRecord(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+        allow update: if isOwner(userId)
+          && isValidId(recordId)
+          && isValidScreenTimeRecord(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['appName', 'category', 'dailyLimitMinutes', 'usedTodayMinutes', 'updatedAt'])
+          && hasUserProfile(userId);
+        allow delete: if isOwner(userId) && isValidId(recordId);
+      }
+
+      // 11. Goals & Milestones
+      match /goals/{goalId} {
+        allow get: if isOwner(userId) && isValidId(goalId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(goalId)
+          && isValidGoalMilestone(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+        allow update: if isOwner(userId)
+          && isValidId(goalId)
+          && isValidGoalMilestone(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'targetDate', 'progressPercent', 'status', 'milestones', 'updatedAt'])
+          && hasUserProfile(userId);
+        allow delete: if isOwner(userId) && isValidId(goalId);
+      }
+
+      // 12. AI Conversations (Append-Only)
+      match /ai_conversations/{messageId} {
+        allow get: if isOwner(userId) && isValidId(messageId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(messageId)
+          && isValidAiConversationEntry(incoming())
+          && incoming().createdAt == request.time
+          && hasUserProfile(userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(messageId);
+      }
+
+      // 13. Long-Term & Temporary Personal Memories (Action-Based Updates)
+      match /memories/{memoryId} {
+        allow get: if isOwner(userId) && isValidId(memoryId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(memoryId)
+          && isValidPersonalMemory(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+        allow update: if isOwner(userId)
+          && isValidId(memoryId)
+          && isValidPersonalMemory(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Edit content/scope
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'category', 'memoryScope', 'updatedAt']) ||
+            // Action: Pin/Unpin memory
+            incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt']) ||
+            // Action: Evidence refresh
+            incoming().diff(existing()).affectedKeys().hasOnly(['confidence', 'evidenceCount', 'content', 'updatedAt'])
+          )
+          && hasUserProfile(userId);
+        allow delete: if isOwner(userId) && isValidId(memoryId);
+      }
+
+      // 14. Evidence-Based Predictions & Outcomes (Terminal State Locked)
+      match /predictions/{predictionId} {
+        allow get: if isOwner(userId) && isValidId(predictionId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(predictionId)
+          && isValidPredictionRecord(incoming())
+          && incoming().outcome == 'pending'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+        allow update: if isOwner(userId)
+          && isValidId(predictionId)
+          && isValidPredictionRecord(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && existing().outcome == 'pending'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['actualValue', 'outcome', 'userFeedback', 'updatedAt'])
+          && hasUserProfile(userId);
+        allow delete: if isOwner(userId) && isValidId(predictionId);
+      }
+
+      // 15. User Feedback & Corrections (Append-Only)
+      match /feedback/{feedbackId} {
+        allow get: if isOwner(userId) && isValidId(feedbackId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(feedbackId)
+          && isValidFeedbackCorrection(incoming())
+          && incoming().createdAt == request.time
+          && hasUserProfile(userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(feedbackId);
+      }
+
+      // 16. Immutable Audit Logs (Append-Only — Learn From Every Change)
+      match /audit_logs/{auditId} {
+        allow get: if isOwner(userId) && isValidId(auditId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(auditId)
+          && isValidAuditLogEntry(incoming())
+          && incoming().createdAt == request.time
+          && hasUserProfile(userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(auditId);
+      }
+    }
+  }
+}

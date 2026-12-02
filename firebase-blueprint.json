@@ -1,0 +1,361 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Core non-PII profile document for a SONAL student user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "studentGoal": { "type": "string", "maxLength": 200 },
+        "assistantName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "schemaVersion": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "assistantName", "schemaVersion", "createdAt", "updatedAt"]
+    },
+    "PrivateIdentity": {
+      "title": "PrivateIdentity",
+      "description": "PII-isolated identity and explicit privacy consent preferences owned strictly by the user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "consentMemory": { "type": "boolean" },
+        "consentAnalytics": { "type": "boolean" },
+        "consentLocation": { "type": "boolean" },
+        "consentVoiceHistory": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "consentMemory", "consentAnalytics", "consentLocation", "consentVoiceHistory", "createdAt", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "User settings, routine preferences, theme, AI provider selection, and granular AI permissions.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "wakeUpTime": { "type": "string", "maxLength": 10 },
+        "sleepTime": { "type": "string", "maxLength": 10 },
+        "breakMinutes": { "type": "number" },
+        "themeMode": { "type": "string", "enum": ["light", "dark"] },
+        "accentTheme": { "type": "string", "enum": ["navy", "emerald", "indigo", "amber"] },
+        "aiProvider": { "type": "string", "enum": ["gemini", "claude", "grok"] },
+        "settingsPayload": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "wakeUpTime", "sleepTime", "themeMode", "aiProvider", "createdAt", "updatedAt"]
+    },
+    "TaskRecord": {
+      "title": "TaskRecord",
+      "description": "Individual student task with priority tier, planned and actual durations, status, and recurrence.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "category": { "type": "string", "maxLength": 60 },
+        "priority": { "type": "string", "enum": ["MOST_IMP", "IMP", "MID", "LESS", "LEAST"] },
+        "estimatedMinutes": { "type": "number" },
+        "actualMinutes": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "in_progress", "completed", "missed", "skipped", "cancelled"] },
+        "preferredStartTime": { "type": "string", "maxLength": 10 },
+        "postponeCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "category", "priority", "estimatedMinutes", "status", "createdAt", "updatedAt"]
+    },
+    "TaskHistoryEntry": {
+      "title": "TaskHistoryEntry",
+      "description": "Append-only historical record of task completions, postponements, skips, cancellations, and planned vs actual durations.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "taskName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 60 },
+        "priority": { "type": "string", "enum": ["MOST_IMP", "IMP", "MID", "LESS", "LEAST"] },
+        "eventType": { "type": "string", "enum": ["completed", "postponed", "skipped", "cancelled", "missed", "created"] },
+        "plannedMinutes": { "type": "number" },
+        "actualMinutes": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "taskId", "taskName", "priority", "eventType", "plannedMinutes", "createdAt"]
+    },
+    "RoutineHistoryEntry": {
+      "title": "RoutineHistoryEntry",
+      "description": "Historical snapshot of routine optimizations and daily timetable changes.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "simulatedStart": { "type": "string", "maxLength": 10 },
+        "protectedCount": { "type": "number" },
+        "skippedCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "summary", "simulatedStart", "createdAt"]
+    },
+    "DailyActivityLog": {
+      "title": "DailyActivityLog",
+      "description": "Daily productivity, wake-up hour, study hours, hydration, and screen-time summary.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "productivityScore": { "type": "number" },
+        "studyHours": { "type": "number" },
+        "mostImpRate": { "type": "number" },
+        "screenTimeMinutes": { "type": "number" },
+        "distractingMinutes": { "type": "number" },
+        "wakeUpHour": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "date", "productivityScore", "studyHours", "createdAt", "updatedAt"]
+    },
+    "StudySessionLog": {
+      "title": "StudySessionLog",
+      "description": "Logged focus or study session with planned vs completed duration and interruption status.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "taskName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "plannedMinutes": { "type": "number" },
+        "completedMinutes": { "type": "number" },
+        "interrupted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "taskName", "plannedMinutes", "completedMinutes", "interrupted", "createdAt"]
+    },
+    "LearningProgressRecord": {
+      "title": "LearningProgressRecord",
+      "description": "Career roadmap progress, chapter mastery, quiz scores, and mistake areas.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "goal": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "masteryPercent": { "type": "number" },
+        "quizAccuracyPercent": { "type": "number" },
+        "weakTopics": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "goal", "masteryPercent", "createdAt", "updatedAt"]
+    },
+    "HealthLifestyleLog": {
+      "title": "HealthLifestyleLog",
+      "description": "Daily health habits, hydration count, dietary preferences, and wellness completions.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "waterGlasses": { "type": "number" },
+        "waterTarget": { "type": "number" },
+        "dietType": { "type": "string", "enum": ["veg", "non_veg", "vegan"] },
+        "wellnessCompletedCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "date", "waterGlasses", "dietType", "createdAt", "updatedAt"]
+    },
+    "ScreenTimeRecord": {
+      "title": "ScreenTimeRecord",
+      "description": "App usage limits, daily usage minutes, and distraction category.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["Social", "Video", "Gaming", "Study", "Other"] },
+        "dailyLimitMinutes": { "type": "number" },
+        "usedTodayMinutes": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "appName", "category", "dailyLimitMinutes", "usedTodayMinutes", "createdAt", "updatedAt"]
+    },
+    "GoalMilestone": {
+      "title": "GoalMilestone",
+      "description": "Long-term user goal with target date, progress percentage, status, and bounded milestones.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 60 },
+        "targetDate": { "type": "string", "maxLength": 20 },
+        "progressPercent": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "achieved", "paused"] },
+        "milestones": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "progressPercent", "status", "createdAt", "updatedAt"]
+    },
+    "AiConversationEntry": {
+      "title": "AiConversationEntry",
+      "description": "Logged AI conversation message or voice command with provider and resulting action.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "provider": { "type": "string", "maxLength": 30 },
+        "source": { "type": "string", "enum": ["text", "voice"] },
+        "actionTaken": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "role", "content", "source", "createdAt"]
+    },
+    "PersonalMemory": {
+      "title": "PersonalMemory",
+      "description": "Extracted or user-authored personal memory distinguishing temporary vs long-term patterns.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": {
+          "type": "string",
+          "enum": ["habit", "productivity", "study_time", "duration", "distraction", "procrastination", "learning", "sleep", "goal", "preference"]
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "memoryScope": { "type": "string", "enum": ["long_term", "temporary"] },
+        "confidence": { "type": "number" },
+        "evidenceCount": { "type": "number" },
+        "source": { "type": "string", "enum": ["auto_extracted", "user_entered", "audit_learned"] },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "category", "title", "content", "memoryScope", "confidence", "evidenceCount", "source", "pinned", "createdAt", "updatedAt"]
+    },
+    "PredictionRecord": {
+      "title": "PredictionRecord",
+      "description": "Evidence-based behavioral prediction with actual outcome evaluation and accuracy tracking.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": {
+          "type": "string",
+          "enum": ["task_duration", "study_window", "routine_risk", "procrastination", "break_cadence", "revision_need", "habit_shift"]
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "predictionText": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "evidenceSummary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "confidence": { "type": "number" },
+        "predictedValue": { "type": "string", "maxLength": 120 },
+        "actualValue": { "type": "string", "maxLength": 120 },
+        "outcome": { "type": "string", "enum": ["pending", "accurate", "partially_accurate", "inaccurate"] },
+        "userFeedback": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "category", "title", "predictionText", "evidenceSummary", "confidence", "outcome", "createdAt", "updatedAt"]
+    },
+    "FeedbackCorrection": {
+      "title": "FeedbackCorrection",
+      "description": "User feedback, acceptance, rejection, or correction on AI suggestions and predictions.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["prediction", "memory", "recommendation", "schedule", "chat"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "verdict": { "type": "string", "enum": ["accepted", "rejected", "corrected"] },
+        "note": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "targetType", "targetId", "verdict", "createdAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable append-only audit log recording previous value, new value, timestamp, and change source.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entityType": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "field": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "previousValue": { "type": "string", "maxLength": 300 },
+        "newValue": { "type": "string", "maxLength": 300 },
+        "changeSource": { "type": "string", "enum": ["user_ui", "voice_command", "ai_suggestion", "adaptive_scheduler", "system_migration"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "entityType", "entityId", "field", "previousValue", "newValue", "changeSource", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Master user profile document (non-PII) gating all per-user subcollections."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateIdentity" },
+      "description": "PII-isolated identity and explicit user consent records."
+    },
+    "/users/{userId}/preferences/{docId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "User settings, routine targets, AI provider preferences, and permissions."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/TaskRecord" },
+      "description": "User tasks with priority tiers, planned and actual durations."
+    },
+    "/users/{userId}/task_history/{historyId}": {
+      "schema": { "$ref": "#/entities/TaskHistoryEntry" },
+      "description": "Append-only history of task outcomes and durations."
+    },
+    "/users/{userId}/routine_history/{routineId}": {
+      "schema": { "$ref": "#/entities/RoutineHistoryEntry" },
+      "description": "Historical log of daily routines and adaptive schedule adjustments."
+    },
+    "/users/{userId}/daily_activity_logs/{dateId}": {
+      "schema": { "$ref": "#/entities/DailyActivityLog" },
+      "description": "Daily productivity, study hours, wake-up time, and screen-time summaries."
+    },
+    "/users/{userId}/study_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/StudySessionLog" },
+      "description": "Logged focus and study sessions."
+    },
+    "/users/{userId}/learning_progress/{pathId}": {
+      "schema": { "$ref": "#/entities/LearningProgressRecord" },
+      "description": "Learning path progress, quiz accuracy, and revision focus areas."
+    },
+    "/users/{userId}/health_logs/{logId}": {
+      "schema": { "$ref": "#/entities/HealthLifestyleLog" },
+      "description": "Hydration, nutrition preferences, and daily wellness logs."
+    },
+    "/users/{userId}/screen_time_records/{recordId}": {
+      "schema": { "$ref": "#/entities/ScreenTimeRecord" },
+      "description": "Per-app screen-time records and daily usage limits."
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/GoalMilestone" },
+      "description": "Personal goals, milestones, and achievements."
+    },
+    "/users/{userId}/ai_conversations/{messageId}": {
+      "schema": { "$ref": "#/entities/AiConversationEntry" },
+      "description": "AI conversation history and voice commands."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/PersonalMemory" },
+      "description": "Long-term and temporary personal memories extracted from life history."
+    },
+    "/users/{userId}/predictions/{predictionId}": {
+      "schema": { "$ref": "#/entities/PredictionRecord" },
+      "description": "Evidence-based predictions and predicted-vs-actual outcome evaluations."
+    },
+    "/users/{userId}/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/FeedbackCorrection" },
+      "description": "User feedback, acceptance, rejection, and corrections."
+    },
+    "/users/{userId}/audit_logs/{auditId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Immutable append-only audit log of every meaningful life/data change."
+    }
+  }
+}

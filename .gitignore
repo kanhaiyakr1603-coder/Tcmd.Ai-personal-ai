@@ -1,0 +1,43 @@
+# Dependencies
+node_modules/
+
+# Generated production & dev build outputs (including VitePWA dev service worker)
+dist/
+build/
+coverage/
+dev-dist/
+
+# Environment files (keep .env.example template)
+.env
+.env.*
+!.env.example
+
+# Deployment metadata
+.vercel/
+
+# Local runtime state (kept on disk, excluded from Git)
+data/sonal-state.json
+
+# Preserved local-only design/prompt archives & local backup (never delete originals)
+public/assets/aistudio/Tcmd.A_AI_Logo_Design_Concepts_-_Google_Gemini_727c0111.html
+public/assets/aistudio/Paste_November_26__2026_-_4_52AM_f214a55b
+.local-backup/
+
+# Temporary files, verification tooling artifacts, logs & OS files
+*.log
+npm-debug.log*
+*.tmp
+*.swp
+*.local
+.DS_Store
+Thumbs.db
+.aistudio/
+.playwright-cli/
+
+# Private keys & service account credentials (never commit)
+*.pem
+*.key
+*service-account*.json
+*firebase-adminsdk*.json
+
+

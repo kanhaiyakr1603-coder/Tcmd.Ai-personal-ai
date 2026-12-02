@@ -1,0 +1,6 @@
+{
+  "name": "SONAL",
+  "description": "AI-powered personal student assistant for adaptive daily routines, task management, career learning roadmaps, wellness, focus, and analytics.",
+  "requestFramePermissions": ["microphone", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

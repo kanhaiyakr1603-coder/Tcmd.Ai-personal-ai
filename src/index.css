@@ -1,0 +1,341 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* ============================================================================
+   Tcmd.A Global Design-Token Theme System
+   Default Theme: Pure White (#FFFFFF)
+   10 Curated Themes: 5 Clean Color Themes + 5 Mixed-Color Themes
+   ============================================================================ */
+
+:root,
+[data-theme="pure-white"] {
+  --theme-bg: #FFFFFF;
+  --theme-bg-image: none;
+  --theme-surface: #FFFFFF;
+  --theme-surface-solid: #FFFFFF;
+  --theme-surface-secondary: #F8FAFC;
+  --theme-surface-subtle: #F1F5F9;
+  --theme-surface-hover: #F3F6FB;
+  --theme-sidebar-bg: #FFFFFF;
+  --theme-header-bg: rgba(255, 255, 255, 0.94);
+  --theme-input-bg: #F8FAFC;
+  --theme-text-primary: #0B1736;
+  --theme-text-secondary: #334155;
+  --theme-text-muted: #64748B;
+  --theme-border: #E5E7EB;
+  --theme-border-strong: #CBD5E1;
+  --theme-accent: #1D4ED8;
+  --theme-accent-hover: #1E40AF;
+  --theme-accent-soft: #EFF6FF;
+  --theme-accent-border: #BFDBFE;
+  --theme-accent-text: #1D4ED8;
+  --theme-button-primary: #1D4ED8;
+  --theme-button-primary-hover: #1E40AF;
+  --theme-button-text: #FFFFFF;
+  --theme-active-nav-bg: #0B1736;
+  --theme-active-nav-text: #FFFFFF;
+  --theme-hero-bg: linear-gradient(135deg, #FFFFFF 0%, #F8FAFF 60%, #EFF6FF 100%);
+  --theme-hero-border: #DBEAFE;
+  --theme-focus-ring: #2563EB;
+  --theme-shadow-card: 0 1px 2px rgba(11, 23, 54, 0.04), 0 4px 14px rgba(11, 23, 54, 0.03);
+  --theme-shadow-elevated: 0 10px 30px rgba(11, 23, 54, 0.08);
+  --theme-success: #15803D;
+  --theme-warning: #B45309;
+  --theme-danger: #B91C1C;
+
+  /* Backwards-compatible brand & accent aliases */
+  --brand-bg: var(--theme-bg);
+  --brand-surface: var(--theme-surface);
+  --brand-surface-subtle: var(--theme-surface-subtle);
+  --brand-text-primary: var(--theme-text-primary);
+  --brand-text-secondary: var(--theme-text-secondary);
+  --brand-border: var(--theme-border);
+  --sonal-accent: var(--theme-button-primary);
+  --sonal-accent-hover: var(--theme-button-primary-hover);
+  --sonal-accent-soft: var(--theme-accent-soft);
+  --sonal-accent-border: var(--theme-accent-border);
+
+  /* Adaptive Round Logo Emblem Tokens */
+  --logo-emblem-bg: #0B1736;
+  --logo-emblem-bg-deep: #152B5C;
+  --logo-emblem-ring: #93C5FD;
+  --logo-star-light: #F0F9FF;
+  --logo-star-mid: #7DD3FC;
+  --logo-star-deep: #38BDF8;
+  --logo-sub-star-top: #BAE6FD;
+  --logo-sub-star-bottom: #60A5FA;
+  --logo-wordmark: #0B1736;
+  --logo-dot: #1D4ED8;
+  --logo-glow: rgba(29, 78, 216, 0.16);
+}
+
+/* 2. Sky Blue */
+[data-theme="sky-blue"] {
+  --color-slate-50: #F0F9FF;
+  --color-slate-100: #E0F2FE;
+  --color-slate-200: #CBE7FA;
+  --color-slate-300: #93D3F7;
+  --color-slate-400: #5B83A6;
+  --color-slate-500: #4A7294;
+  --color-slate-600: #1E4E75;
+  --color-slate-700: #143D60;
+  --color-slate-800: #0F3554;
+  --color-slate-900: #0C2D48;
+  --color-blue-50: #E0F2FE;
+  --color-blue-600: #0369A1;
+  --color-blue-700: #075985;
+}
+
+/* 3. Lavender */
+[data-theme="lavender"] {
+  --color-slate-50: #F5F3FF;
+  --color-slate-100: #EDE9FE;
+  --color-slate-200: #DFD6FC;
+  --color-slate-300: #C4B5FD;
+  --color-slate-400: #8568B5;
+  --color-slate-500: #6D4C9E;
+  --color-slate-600: #4C1D95;
+  --color-slate-700: #3E177A;
+  --color-slate-800: #35136E;
+  --color-slate-900: #2E1065;
+  --color-blue-50: #EDE9FE;
+  --color-blue-600: #6D28D9;
+  --color-blue-700: #5B21B6;
+}
+
+/* 4. Mint Green */
+[data-theme="mint-green"] {
+  --color-slate-50: #ECFDF5;
+  --color-slate-100: #D1FAE5;
+  --color-slate-200: #B8F0D4;
+  --color-slate-300: #6EE7B7;
+  --color-slate-400: #478772;
+  --color-slate-500: #2F6F5B;
+  --color-slate-600: #0F5E48;
+  --color-slate-700: #0B533F;
+  --color-slate-800: #084E3B;
+  --color-slate-900: #064E3B;
+  --color-blue-50: #D1FAE5;
+  --color-blue-600: #047857;
+  --color-blue-700: #065F46;
+}
+
+/* 5. Warm Cream */
+[data-theme="warm-cream"] {
+  --color-slate-50: #FAF4EA;
+  --color-slate-100: #F3E8D6;
+  --color-slate-200: #E7D8C0;
+  --color-slate-300: #D6BE9B;
+  --color-slate-400: #8E7C69;
+  --color-slate-500: #786756;
+  --color-slate-600: #57483A;
+  --color-slate-700: #433529;
+  --color-slate-800: #34291F;
+  --color-slate-900: #292018;
+  --color-blue-50: #FEF3C7;
+  --color-blue-600: #B45309;
+  --color-blue-700: #92400E;
+}
+
+/* 6. Aurora Dreams (Mixed Light) */
+[data-theme="aurora-dreams"] {
+  --color-slate-50: #F3F6FF;
+  --color-slate-100: #E8EDFF;
+  --color-slate-200: #D5DCF7;
+  --color-slate-300: #B5C2F2;
+  --color-slate-400: #6C76A8;
+  --color-slate-500: #56608F;
+  --color-slate-600: #353E6B;
+  --color-slate-700: #252D57;
+  --color-slate-800: #1C234A;
+  --color-slate-900: #14193B;
+  --color-blue-50: #EEF2FF;
+  --color-blue-600: #4F46E5;
+  --color-blue-700: #4338CA;
+}
+
+/* 7. Royal Galaxy (Mixed Dark — pairs with .dark) */
+[data-theme="royal-galaxy"] {
+  --color-slate-950: #0B102B;
+  --color-slate-900: #11183D;
+  --color-slate-800: #222D64;
+  --color-slate-700: #334385;
+  --color-slate-600: #5566A8;
+  --color-slate-500: #7D8EC7;
+  --color-slate-400: #A3B2E0;
+  --color-slate-300: #CBD5F5;
+  --color-slate-200: #E0E7FF;
+  --color-blue-400: #A5B4FC;
+  --color-blue-500: #6366F1;
+  --color-blue-600: #4F46E5;
+  --color-blue-950: #1E1B4B;
+}
+
+/* 8. Ocean Symphony (Mixed Light) */
+[data-theme="ocean-symphony"] {
+  --color-slate-50: #EDF9FA;
+  --color-slate-100: #D6F3F5;
+  --color-slate-200: #B5E6EB;
+  --color-slate-300: #7AD3DD;
+  --color-slate-400: #4E8696;
+  --color-slate-500: #387182;
+  --color-slate-600: #155263;
+  --color-slate-700: #0E4554;
+  --color-slate-800: #0A3B4B;
+  --color-slate-900: #083344;
+  --color-blue-50: #CCFBF1;
+  --color-blue-600: #0F766E;
+  --color-blue-700: #115E59;
+}
+
+/* 9. Sunset Paradise (Mixed Light) */
+[data-theme="sunset-paradise"] {
+  --color-slate-50: #FFF5F0;
+  --color-slate-100: #FFE7DE;
+  --color-slate-200: #F7CFC4;
+  --color-slate-300: #F0AE9C;
+  --color-slate-400: #A2647B;
+  --color-slate-500: #8A4E65;
+  --color-slate-600: #692B42;
+  --color-slate-700: #541F34;
+  --color-slate-800: #46182B;
+  --color-slate-900: #3B1424;
+  --color-blue-50: #FFEDD5;
+  --color-blue-600: #C2410C;
+  --color-blue-700: #9A3412;
+}
+
+/* 10. Emerald Royale (Mixed Dark — pairs with .dark) */
+[data-theme="emerald-royale"] {
+  --color-slate-950: #071B16;
+  --color-slate-900: #0C2922;
+  --color-slate-800: #164035;
+  --color-slate-700: #245B4C;
+  --color-slate-600: #417A6A;
+  --color-slate-500: #6E9E8F;
+  --color-slate-400: #9AC4B6;
+  --color-slate-300: #C6E6DB;
+  --color-slate-200: #DCF3EB;
+  --color-blue-400: #6EE7B7;
+  --color-blue-500: #10B981;
+  --color-blue-600: #059669;
+  --color-blue-950: #064E3B;
+}
+
+/* Subtle glass elevation for cards sitting on mixed-color gradient backdrops (never alters text-white) */
+[data-theme-category="mixed"]:not(.dark) .bg-white {
+  background-color: var(--theme-surface);
+  backdrop-filter: blur(10px);
+}
+
+[data-theme="pure-white"] section.rounded-2xl,
+[data-theme="pure-white"] article.rounded-2xl {
+  box-shadow: var(--theme-shadow-card);
+}
+
+html {
+  font-family: var(--font-sans);
+  scroll-behavior: smooth;
+  background-color: var(--theme-bg);
+}
+
+body {
+  background-color: var(--theme-bg);
+  background-image: var(--theme-bg-image);
+  background-attachment: fixed;
+  background-size: cover;
+  color: var(--theme-text-primary);
+  min-height: 100vh;
+  transition: background-color 220ms cubic-bezier(0.16, 1, 0.3, 1), color 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html[data-font-size="small"] {
+  font-size: 14px;
+}
+
+html[data-font-size="medium"] {
+  font-size: 16px;
+}
+
+html[data-font-size="large"] {
+  font-size: 17.5px;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: var(--font-display);
+  text-wrap: balance;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@keyframes tcmdSplashGlow {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.98);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes tcmdLogoFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.tcmd-splash-glow {
+  animation: tcmdSplashGlow 3.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.tcmd-logo-enter {
+  animation: tcmdLogoFadeIn 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes tcmdSplashContentIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.tcmd-splash-overlay {
+  transition:
+    opacity 320ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 320ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
+}
+
+.tcmd-splash-content-in {
+  animation: tcmdSplashContentIn 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

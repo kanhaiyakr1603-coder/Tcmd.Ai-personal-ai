@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en" data-theme="pure-white">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Tcmd.A</title>
+    <meta
+      name="description"
+      content="Tcmd Personal AI Assistant — manage your life, studies, health and productivity with intelligent AI assistance."
+    />
+    <meta property="og:site_name" content="Tcmd.A" />
+    <meta property="og:title" content="Tcmd.A — Tcmd Personal AI Assistant" />
+    <meta
+      property="og:description"
+      content="Tcmd Personal AI Assistant — manage your life, studies, health and productivity with intelligent AI assistance."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/assets/brand/tcmd-app-icon.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Tcmd.A — Tcmd Personal AI Assistant" />
+    <meta
+      name="twitter:description"
+      content="Tcmd Personal AI Assistant — manage your life, studies, health and productivity with intelligent AI assistance."
+    />
+    <meta name="theme-color" content="#FFFFFF" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Tcmd.A" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <script>
+      (function () {
+        try {
+          var saved = window.localStorage.getItem('tcmda_theme_v1');
+          var valid = [
+            'pure-white',
+            'sky-blue',
+            'lavender',
+            'mint-green',
+            'warm-cream',
+            'aurora-dreams',
+            'royal-galaxy',
+            'ocean-symphony',
+            'sunset-paradise',
+            'emerald-royale',
+          ];
+          var theme = valid.indexOf(saved) >= 0 ? saved : 'pure-white';
+          var html = document.documentElement;
+          html.setAttribute('data-theme', theme);
+          var isDark = theme === 'royal-galaxy' || theme === 'emerald-royale';
+          if (isDark) html.classList.add('dark');
+          else html.classList.remove('dark');
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="antialiased selection:bg-blue-500/20">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

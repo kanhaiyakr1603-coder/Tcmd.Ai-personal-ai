@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="tcmd-ice-top" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#F0FBFF" />
+      <stop offset="55%" stop-color="#BAE6FD" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+    <linearGradient id="tcmd-cyan-mid" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#7DD3FC" />
+      <stop offset="50%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#0284C7" />
+    </linearGradient>
+    <linearGradient id="tcmd-cyan-deep" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="60%" stop-color="#0284C7" />
+      <stop offset="100%" stop-color="#1E40AF" />
+    </linearGradient>
+    <linearGradient id="tcmd-mini-bright" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#BAE6FD" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+    <linearGradient id="tcmd-mini-deep" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#0369A1" />
+    </linearGradient>
+  </defs>
+
+  <!-- Four surrounding diagonal 4-point growth stars -->
+  <g transform="translate(33 33) rotate(45)">
+    <path d="M0 -14 L3.4 -3.4 L14 0 L3.4 3.4 L0 14 L-3.4 3.4 L-14 0 L-3.4 -3.4 Z" fill="url(#tcmd-mini-bright)" />
+  </g>
+  <g transform="translate(87 33) rotate(45)">
+    <path d="M0 -14 L3.4 -3.4 L14 0 L3.4 3.4 L0 14 L-3.4 3.4 L-14 0 L-3.4 -3.4 Z" fill="url(#tcmd-mini-bright)" />
+  </g>
+  <g transform="translate(87 87) rotate(45)">
+    <path d="M0 -14 L3.4 -3.4 L14 0 L3.4 3.4 L0 14 L-3.4 3.4 L-14 0 L-3.4 -3.4 Z" fill="url(#tcmd-mini-deep)" />
+  </g>
+  <g transform="translate(33 87) rotate(45)">
+    <path d="M0 -14 L3.4 -3.4 L14 0 L3.4 3.4 L0 14 L-3.4 3.4 L-14 0 L-3.4 -3.4 Z" fill="url(#tcmd-mini-deep)" />
+  </g>
+
+  <!-- Primary faceted 4-point Assistant Star with open hollow inner star center -->
+  <!-- North arm -->
+  <polygon points="60,6 47,47 53,53 60,34" fill="url(#tcmd-ice-top)" />
+  <polygon points="60,6 60,34 67,53 73,47" fill="url(#tcmd-cyan-mid)" />
+  <!-- West arm -->
+  <polygon points="6,60 47,47 53,53 34,60" fill="url(#tcmd-ice-top)" />
+  <polygon points="6,60 34,60 53,67 47,73" fill="url(#tcmd-cyan-mid)" />
+  <!-- East arm -->
+  <polygon points="114,60 73,47 67,53 86,60" fill="url(#tcmd-ice-top)" />
+  <polygon points="114,60 86,60 67,67 73,73" fill="url(#tcmd-cyan-deep)" />
+  <!-- South arm -->
+  <polygon points="60,114 47,73 53,67 60,86" fill="url(#tcmd-cyan-mid)" />
+  <polygon points="60,114 60,86 67,67 73,73" fill="url(#tcmd-cyan-deep)" />
+</svg>
