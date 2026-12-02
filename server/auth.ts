@@ -1,11 +1,28 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { and, desc, eq, gt, isNull, ne } from 'drizzle-orm';
-import { db } from '../src/db/index.ts';
+import { db, withDbRetry } from '../src/db/index.ts';
 import { authTokens, securityAuditLogs, userSessions, users } from '../src/db/schema.ts';
 import { adminAuth } from '../src/lib/firebase-admin.ts';
 import { sessionCache } from './cache.ts';
 import { validatePasswordPolicySync } from './passwordPolicy.ts';
+
+export class AccountLinkingRequiredError extends Error {
+  readonly statusCode = 409;
+  constructor(message: string) {
+    super(message);
+    this.name = 'AccountLinkingRequiredError';
+  }
+}
+
+export class AccountNotFoundError extends Error {
+  readonly statusCode = 401;
+  readonly code = 'ACCOUNT_NOT_FOUND';
+  constructor(message = 'No account found. Please sign up first.') {
+    super(message);
+    this.name = 'AccountNotFoundError';
+  }
+}
 
 export const SESSION_COOKIE_NAME = 'sonal_session';
 export const CSRF_COOKIE_NAME = 'sonal_csrf';
@@ -181,8 +198,25 @@ export function getExpectedHost(req: Request): string {
 // ---------- Secure Cookie & CSRF Helpers ----------
 
 export function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
   const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
-  return req.secure || proto.includes('https');
+  if (proto.includes('https')) return true;
+  const forwarded = String(req.headers.forwarded || '').toLowerCase();
+  if (forwarded.includes('proto=https')) return true;
+  const origin = String(req.headers.origin || '').toLowerCase();
+  if (origin.startsWith('https://')) return true;
+  const referer = String(req.headers.referer || '').toLowerCase();
+  if (referer.startsWith('https://')) return true;
+  const host = getExpectedHost(req).toLowerCase();
+  const isLocalHost =
+    !host ||
+    host.startsWith('localhost') ||
+    host.startsWith('127.0.0.1') ||
+    host.startsWith('[::1]');
+  if (!isLocalHost && (process.env.APP_URL || '').trim().toLowerCase().startsWith('https://')) {
+    return true;
+  }
+  return false;
 }
 
 function appendSetCookie(res: Response, cookieValue: string): void {
@@ -198,15 +232,17 @@ function appendSetCookie(res: Response, cookieValue: string): void {
   res.setHeader('Set-Cookie', [String(existing), cookieValue]);
 }
 
-export function setSessionCookie(req: Request, res: Response, rawToken: string): void {
+export function setSessionCookie(req: Request, res: Response, rawToken: string, rememberMe = true): void {
   const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000);
   const secure = isHttpsRequest(req);
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(rawToken)}`,
     'Path=/',
     'HttpOnly',
-    `Max-Age=${maxAgeSec}`,
   ];
+  if (rememberMe) {
+    parts.push(`Max-Age=${maxAgeSec}`);
+  }
   if (secure) {
     parts.push('SameSite=None', 'Secure', 'Partitioned');
   } else {
@@ -253,15 +289,35 @@ export function ensureCsrfCookie(req: Request, res: Response): string {
   return fresh;
 }
 
-export function verifyCsrfForMutatingRequest(req: Request): { ok: boolean; reason?: string } {
+function isOriginAllowedForCsrf(
+  originOrReferer: string,
+  expectedHost: string,
+  allowedOrigins?: Set<string>
+): boolean {
+  if (isSameHostOrigin(originOrReferer, expectedHost)) return true;
+  if (allowedOrigins && allowedOrigins.size > 0) {
+    try {
+      const parsed = new URL(originOrReferer);
+      if (allowedOrigins.has(parsed.origin.toLowerCase())) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function verifyCsrfForMutatingRequest(
+  req: Request,
+  allowedOrigins?: Set<string>
+): { ok: boolean; reason?: string } {
   const expectedHost = getExpectedHost(req);
   const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
   const referer = typeof req.headers.referer === 'string' ? req.headers.referer : undefined;
 
-  if (origin && !isSameHostOrigin(origin, expectedHost)) {
+  if (origin && !isOriginAllowedForCsrf(origin, expectedHost, allowedOrigins)) {
     return { ok: false, reason: 'Cross-origin request blocked by CSRF origin policy.' };
   }
-  if (!origin && referer && !isSameHostOrigin(referer, expectedHost)) {
+  if (!origin && referer && !isOriginAllowedForCsrf(referer, expectedHost, allowedOrigins)) {
     return { ok: false, reason: 'Cross-origin referer blocked by CSRF policy.' };
   }
 
@@ -310,17 +366,19 @@ export async function recordSecurityAuditEvent(params: {
       }
     }
 
-    await db.insert(securityAuditLogs).values({
-      id: `sec_${crypto.randomUUID()}`,
-      userId: params.userId ?? null,
-      actorEmail: params.actorEmail ? normalizeEmail(params.actorEmail) : null,
-      eventType: params.eventType,
-      outcome: params.outcome,
-      ipAddress,
-      userAgent,
-      detailsJson: safeDetails,
-      createdAt: new Date(),
-    });
+    await withDbRetry(() =>
+      db.insert(securityAuditLogs).values({
+        id: `sec_${crypto.randomUUID()}`,
+        userId: params.userId ?? null,
+        actorEmail: params.actorEmail ? normalizeEmail(params.actorEmail) : null,
+        eventType: params.eventType,
+        outcome: params.outcome,
+        ipAddress,
+        userAgent,
+        detailsJson: safeDetails,
+        createdAt: new Date(),
+      })
+    );
   } catch (err) {
     console.error('Security audit log write failed:', err);
   }
@@ -341,17 +399,19 @@ export async function createUserSession(
     const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
     const deviceLabel = (explicitDeviceLabel && explicitDeviceLabel.trim().slice(0, 80)) || parseDeviceLabel(userAgent);
 
-    await db.insert(userSessions).values({
-      id: sessionId,
-      userId,
-      tokenHash,
-      deviceLabel,
-      userAgent: (userAgent || '').slice(0, 300),
-      createdAt: now,
-      lastActiveAt: now,
-      expiresAt,
-      revokedAt: null,
-    });
+    await withDbRetry(() =>
+      db.insert(userSessions).values({
+        id: sessionId,
+        userId,
+        tokenHash,
+        deviceLabel,
+        userAgent: (userAgent || '').slice(0, 300),
+        createdAt: now,
+        lastActiveAt: now,
+        expiresAt,
+        revokedAt: null,
+      })
+    );
 
     return { sessionId, rawToken, expiresAt };
   } catch (error) {
@@ -361,48 +421,56 @@ export async function createUserSession(
 }
 
 export async function resolveSessionByRawToken(
-  rawToken: string
+  rawToken: string,
+  options?: { bypassCache?: boolean }
 ): Promise<{ user: AuthenticatedUser; shouldRenewCookie: boolean } | null> {
   if (!rawToken || rawToken.length < 16) return null;
   const tokenHash = hashToken(rawToken);
   const cacheKey = `sess:${tokenHash}`;
-  const cached = sessionCache.get(cacheKey) as { user: AuthenticatedUser; expiresAtMs: number } | undefined;
   const nowMs = Date.now();
-  if (cached && cached.expiresAtMs > nowMs) {
-    return {
-      user: cached.user,
-      shouldRenewCookie: cached.expiresAtMs - nowMs < SESSION_RENEW_THRESHOLD_MS,
-    };
+  if (!options?.bypassCache) {
+    const cached = sessionCache.get(cacheKey) as { user: AuthenticatedUser; expiresAtMs: number } | undefined;
+    if (cached && cached.expiresAtMs > nowMs) {
+      return {
+        user: cached.user,
+        shouldRenewCookie: cached.expiresAtMs - nowMs < SESSION_RENEW_THRESHOLD_MS,
+      };
+    }
   }
 
   try {
     const now = new Date();
-    const rows = await db
-      .select({
-        sessionId: userSessions.id,
-        expiresAt: userSessions.expiresAt,
-        userId: users.id,
-        email: users.email,
-        displayName: users.displayName,
-        studentGoal: users.studentGoal,
-        role: users.role,
-        emailVerified: users.emailVerified,
-        mfaEnabled: users.mfaEnabled,
-        authProvider: users.authProvider,
-      })
-      .from(userSessions)
-      .innerJoin(users, eq(userSessions.userId, users.id))
-      .where(
-        and(
-          eq(userSessions.tokenHash, tokenHash),
-          isNull(userSessions.revokedAt),
-          gt(userSessions.expiresAt, now)
+    const rows = await withDbRetry(() =>
+      db
+        .select({
+          sessionId: userSessions.id,
+          expiresAt: userSessions.expiresAt,
+          userId: users.id,
+          email: users.email,
+          displayName: users.displayName,
+          studentGoal: users.studentGoal,
+          role: users.role,
+          emailVerified: users.emailVerified,
+          mfaEnabled: users.mfaEnabled,
+          authProvider: users.authProvider,
+        })
+        .from(userSessions)
+        .innerJoin(users, eq(userSessions.userId, users.id))
+        .where(
+          and(
+            eq(userSessions.tokenHash, tokenHash),
+            isNull(userSessions.revokedAt),
+            gt(userSessions.expiresAt, now)
+          )
         )
-      )
-      .limit(1);
+        .limit(1)
+    );
 
     const match = rows[0];
-    if (!match) return null;
+    if (!match) {
+      sessionCache.delete(cacheKey);
+      return null;
+    }
 
     const authUser: AuthenticatedUser = {
       id: match.userId,
@@ -437,11 +505,13 @@ export async function resolveSessionByRawToken(
 
 export async function revokeSessionById(userId: string, sessionId: string): Promise<boolean> {
   try {
-    const updated = await db
-      .update(userSessions)
-      .set({ revokedAt: new Date() })
-      .where(and(eq(userSessions.id, sessionId), eq(userSessions.userId, userId), isNull(userSessions.revokedAt)))
-      .returning({ tokenHash: userSessions.tokenHash });
+    const updated = await withDbRetry(() =>
+      db
+        .update(userSessions)
+        .set({ revokedAt: new Date() })
+        .where(and(eq(userSessions.id, sessionId), eq(userSessions.userId, userId), isNull(userSessions.revokedAt)))
+        .returning({ tokenHash: userSessions.tokenHash })
+    );
 
     for (const row of updated) {
       sessionCache.delete(`sess:${row.tokenHash}`);
@@ -459,11 +529,13 @@ export async function revokeOtherUserSessions(userId: string, keepSessionId: str
       ? and(eq(userSessions.userId, userId), isNull(userSessions.revokedAt), ne(userSessions.id, keepSessionId))
       : and(eq(userSessions.userId, userId), isNull(userSessions.revokedAt));
 
-    const updated = await db
-      .update(userSessions)
-      .set({ revokedAt: new Date() })
-      .where(condition)
-      .returning({ tokenHash: userSessions.tokenHash });
+    const updated = await withDbRetry(() =>
+      db
+        .update(userSessions)
+        .set({ revokedAt: new Date() })
+        .where(condition)
+        .returning({ tokenHash: userSessions.tokenHash })
+    );
 
     for (const row of updated) {
       sessionCache.delete(`sess:${row.tokenHash}`);
@@ -478,23 +550,25 @@ export async function revokeOtherUserSessions(userId: string, keepSessionId: str
 export async function listUserActiveSessions(userId: string, currentSessionId: string | null) {
   try {
     const now = new Date();
-    const rows = await db
-      .select({
-        id: userSessions.id,
-        deviceLabel: userSessions.deviceLabel,
-        createdAt: userSessions.createdAt,
-        lastActiveAt: userSessions.lastActiveAt,
-        expiresAt: userSessions.expiresAt,
-      })
-      .from(userSessions)
-      .where(
-        and(
-          eq(userSessions.userId, userId),
-          isNull(userSessions.revokedAt),
-          gt(userSessions.expiresAt, now)
+    const rows = await withDbRetry(() =>
+      db
+        .select({
+          id: userSessions.id,
+          deviceLabel: userSessions.deviceLabel,
+          createdAt: userSessions.createdAt,
+          lastActiveAt: userSessions.lastActiveAt,
+          expiresAt: userSessions.expiresAt,
+        })
+        .from(userSessions)
+        .where(
+          and(
+            eq(userSessions.userId, userId),
+            isNull(userSessions.revokedAt),
+            gt(userSessions.expiresAt, now)
+          )
         )
-      )
-      .orderBy(desc(userSessions.lastActiveAt));
+        .orderBy(desc(userSessions.lastActiveAt))
+    );
 
     return rows.map((row) => ({
       id: row.id,
@@ -529,20 +603,24 @@ export async function createSingleUseAuthToken(
     const tokenHash = hashToken(scopedPayload);
 
     // Mark previous unused tokens of the same type as used
-    await db
-      .update(authTokens)
-      .set({ usedAt: now })
-      .where(and(eq(authTokens.userId, userId), eq(authTokens.tokenType, tokenType), isNull(authTokens.usedAt)));
+    await withDbRetry(() =>
+      db
+        .update(authTokens)
+        .set({ usedAt: now })
+        .where(and(eq(authTokens.userId, userId), eq(authTokens.tokenType, tokenType), isNull(authTokens.usedAt)))
+    );
 
-    await db.insert(authTokens).values({
-      id: `tok_${crypto.randomUUID()}`,
-      userId,
-      tokenType,
-      tokenHash,
-      expiresAt,
-      usedAt: null,
-      createdAt: now,
-    });
+    await withDbRetry(() =>
+      db.insert(authTokens).values({
+        id: `tok_${crypto.randomUUID()}`,
+        userId,
+        tokenType,
+        tokenHash,
+        expiresAt,
+        usedAt: null,
+        createdAt: now,
+      })
+    );
 
     return { rawCode, expiresAt };
   } catch (error) {
@@ -561,19 +639,21 @@ export async function consumeSingleUseAuthToken(
     const scopedPayload = `${userId}:${tokenType}:${rawCode.trim()}`;
     const tokenHash = hashToken(scopedPayload);
 
-    const updated = await db
-      .update(authTokens)
-      .set({ usedAt: now })
-      .where(
-        and(
-          eq(authTokens.userId, userId),
-          eq(authTokens.tokenType, tokenType),
-          eq(authTokens.tokenHash, tokenHash),
-          isNull(authTokens.usedAt),
-          gt(authTokens.expiresAt, now)
+    const updated = await withDbRetry(() =>
+      db
+        .update(authTokens)
+        .set({ usedAt: now })
+        .where(
+          and(
+            eq(authTokens.userId, userId),
+            eq(authTokens.tokenType, tokenType),
+            eq(authTokens.tokenHash, tokenHash),
+            isNull(authTokens.usedAt),
+            gt(authTokens.expiresAt, now)
+          )
         )
-      )
-      .returning({ id: authTokens.id });
+        .returning({ id: authTokens.id })
+    );
 
     return updated.length > 0;
   } catch (error) {
@@ -587,18 +667,20 @@ export async function lookupMfaChallengeToken(rawChallenge: string): Promise<{ t
   try {
     const now = new Date();
     const tokenHash = hashToken(`mfa_challenge:${rawChallenge.trim()}`);
-    const rows = await db
-      .select({ id: authTokens.id, userId: authTokens.userId })
-      .from(authTokens)
-      .where(
-        and(
-          eq(authTokens.tokenType, 'mfa_challenge'),
-          eq(authTokens.tokenHash, tokenHash),
-          isNull(authTokens.usedAt),
-          gt(authTokens.expiresAt, now)
+    const rows = await withDbRetry(() =>
+      db
+        .select({ id: authTokens.id, userId: authTokens.userId })
+        .from(authTokens)
+        .where(
+          and(
+            eq(authTokens.tokenType, 'mfa_challenge'),
+            eq(authTokens.tokenHash, tokenHash),
+            isNull(authTokens.usedAt),
+            gt(authTokens.expiresAt, now)
+          )
         )
-      )
-      .limit(1);
+        .limit(1)
+    );
     return rows[0] ? { tokenId: rows[0].id, userId: rows[0].userId } : null;
   } catch (error) {
     console.error('Failed to lookup MFA challenge:', error);
@@ -607,7 +689,9 @@ export async function lookupMfaChallengeToken(rawChallenge: string): Promise<{ t
 }
 
 export async function markAuthTokenUsed(tokenId: string): Promise<void> {
-  await db.update(authTokens).set({ usedAt: new Date() }).where(eq(authTokens.id, tokenId));
+  await withDbRetry(() =>
+    db.update(authTokens).set({ usedAt: new Date() }).where(eq(authTokens.id, tokenId))
+  );
 }
 
 export function resolveInitialRoleForEmail(normalizedEmail: string): UserRole {
@@ -615,59 +699,127 @@ export function resolveInitialRoleForEmail(normalizedEmail: string): UserRole {
   return configuredAdmin && configuredAdmin === normalizedEmail ? 'admin' : 'user';
 }
 
-export async function getOrCreateGoogleUser(uid: string, email: string, displayName: string, emailVerified: boolean) {
+export async function getOrCreateGoogleUser(
+  uid: string,
+  email: string,
+  displayName: string,
+  emailVerified: boolean,
+  options?: { allowCreate?: boolean }
+) {
+  const allowCreate = Boolean(options?.allowCreate);
   try {
     const normalizedEmail = normalizeEmail(email);
+    if (!uid || !normalizedEmail || !isValidEmail(normalizedEmail)) {
+      throw new AccountLinkingRequiredError('A valid email address is required for Google Sign-In.');
+    }
     const now = new Date();
 
-    const existingByEmail = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, normalizedEmail))
-      .limit(1);
+    // 1. Exact Firebase UID match (returning Google user — always authoritative)
+    const existingByUid = await withDbRetry(() =>
+      db
+        .select()
+        .from(users)
+        .where(eq(users.id, uid))
+        .limit(1)
+    );
 
-    if (existingByEmail[0]) {
-      const existing = existingByEmail[0];
-      const nextProvider = existing.authProvider === 'email' ? 'hybrid' : existing.authProvider;
-      const updated = await db
-        .update(users)
-        .set({
-          emailVerified: existing.emailVerified || emailVerified,
-          authProvider: nextProvider,
-          updatedAt: now,
-        })
-        .where(eq(users.id, existing.id))
-        .returning();
+    if (existingByUid[0]) {
+      const existing = existingByUid[0];
+      const updated = await withDbRetry(() =>
+        db
+          .update(users)
+          .set({
+            email: normalizedEmail,
+            emailVerified: existing.emailVerified || emailVerified,
+            updatedAt: now,
+          })
+          .where(eq(users.id, existing.id))
+          .returning()
+      );
       return updated[0];
     }
 
-    const inserted = await db
-      .insert(users)
-      .values({
-        id: uid,
-        email: normalizedEmail,
-        passwordHash: null,
-        displayName: displayName.trim().slice(0, 80) || normalizedEmail.split('@')[0],
-        studentGoal: 'AI/ML Engineer',
-        role: resolveInitialRoleForEmail(normalizedEmail),
-        emailVerified,
-        authProvider: 'google',
-        schemaVersion: 2,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: users.id,
-        set: {
+    // 2. Match existing account by email ONLY with verified identity on both sides
+    const existingByEmail = await withDbRetry(() =>
+      db
+        .select()
+        .from(users)
+        .where(eq(users.email, normalizedEmail))
+        .limit(1)
+    );
+
+    if (existingByEmail[0]) {
+      const existing = existingByEmail[0];
+      if (!emailVerified) {
+        throw new AccountLinkingRequiredError(
+          'Your Google email must be verified before signing into an existing account.'
+        );
+      }
+      // Never transfer an unverified email/password account solely because email strings match
+      if (existing.authProvider === 'email' && !existing.emailVerified) {
+        throw new AccountLinkingRequiredError(
+          'An email/password account already exists for this address and has not verified its email yet. Sign in with your password and verify your email before linking Google.'
+        );
+      }
+      const nextProvider = existing.authProvider === 'email' ? 'hybrid' : existing.authProvider;
+      const updated = await withDbRetry(() =>
+        db
+          .update(users)
+          .set({
+            emailVerified: true,
+            authProvider: nextProvider,
+            updatedAt: now,
+          })
+          .where(eq(users.id, existing.id))
+          .returning()
+      );
+      return updated[0];
+    }
+
+    // 3. Login flow MUST NEVER auto-create an account for an unregistered user
+    if (!allowCreate) {
+      throw new AccountNotFoundError('No account found. Please sign up first.');
+    }
+
+    if (!emailVerified) {
+      throw new AccountLinkingRequiredError(
+        'Your Google email must be verified before creating an account.'
+      );
+    }
+
+    // 4. First-time Google Sign-Up (only after verified Google ID token & explicit signup intent)
+    const inserted = await withDbRetry(() =>
+      db
+        .insert(users)
+        .values({
+          id: uid,
           email: normalizedEmail,
-          emailVerified,
+          passwordHash: null,
+          displayName: displayName.trim().slice(0, 80) || normalizedEmail.split('@')[0],
+          studentGoal: 'AI/ML Engineer',
+          role: resolveInitialRoleForEmail(normalizedEmail),
+          emailVerified: true,
+          authProvider: 'google',
+          schemaVersion: 2,
+          createdAt: now,
           updatedAt: now,
-        },
-      })
-      .returning();
+        })
+        .onConflictDoUpdate({
+          target: users.id,
+          set: {
+            email: normalizedEmail,
+            emailVerified: true,
+            updatedAt: now,
+          },
+        })
+        .returning()
+    );
 
     return inserted[0];
   } catch (error) {
+    if (error instanceof AccountLinkingRequiredError || error instanceof AccountNotFoundError) {
+      throw error;
+    }
     console.error('Failed to upsert Google user:', error);
     throw new Error('Could not complete Google Sign-In.', { cause: error });
   }
@@ -691,7 +843,8 @@ export async function requireUserAuth(req: AuthRequest, res: Response, next: Nex
 
     // Strict CSRF guard on ALL cookie-authenticated state-changing requests
     if (!bearerToken && cookieToken && isMutating) {
-      const csrfCheck = verifyCsrfForMutatingRequest(req);
+      const allowedOrigins = req.app?.locals?.allowedCorsOrigins as Set<string> | undefined;
+      const csrfCheck = verifyCsrfForMutatingRequest(req, allowedOrigins);
       if (!csrfCheck.ok) {
         void recordSecurityAuditEvent({
           eventType: 'csrf_blocked',
@@ -718,28 +871,34 @@ export async function requireUserAuth(req: AuthRequest, res: Response, next: Nex
     }
 
     // 2. Non-browser / API path: verified Firebase ID token in Authorization: Bearer header
+    // Strictly requires an ALREADY REGISTERED user without MFA (never auto-creates accounts or bypasses MFA).
     if (bearerToken && bearerToken.split('.').length === 3) {
       try {
         const decoded = await adminAuth.verifyIdToken(bearerToken);
-        const dbUser = await getOrCreateGoogleUser(
-          decoded.uid,
-          decoded.email || `${decoded.uid}@users.sonal.local`,
-          decoded.name || decoded.email?.split('@')[0] || 'Student',
-          Boolean(decoded.email_verified)
-        );
-        req.authUser = {
-          id: dbUser.id,
-          email: dbUser.email,
-          displayName: dbUser.displayName,
-          studentGoal: dbUser.studentGoal,
-          role: dbUser.role === 'admin' ? 'admin' : 'user',
-          emailVerified: dbUser.emailVerified,
-          mfaEnabled: dbUser.mfaEnabled,
-          authProvider: dbUser.authProvider,
-          sessionId: null,
-        };
-        next();
-        return;
+        if (decoded.email && decoded.email_verified) {
+          const dbUser = await getOrCreateGoogleUser(
+            decoded.uid,
+            decoded.email,
+            decoded.name || decoded.email.split('@')[0] || 'Student',
+            true,
+            { allowCreate: false }
+          );
+          if (!dbUser.mfaEnabled) {
+            req.authUser = {
+              id: dbUser.id,
+              email: dbUser.email,
+              displayName: dbUser.displayName,
+              studentGoal: dbUser.studentGoal,
+              role: dbUser.role === 'admin' ? 'admin' : 'user',
+              emailVerified: dbUser.emailVerified,
+              mfaEnabled: dbUser.mfaEnabled,
+              authProvider: dbUser.authProvider,
+              sessionId: null,
+            };
+            next();
+            return;
+          }
+        }
       } catch {
         // Fall through to 401
       }

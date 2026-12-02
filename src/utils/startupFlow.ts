@@ -27,11 +27,15 @@ export const SESSION_BOOTSTRAP_TIMEOUT_MS = 4000;
 /** Network timeout for initial workspace hydration before falling back to per-user cache. */
 export const WORKSPACE_HYDRATION_TIMEOUT_MS = 4500;
 
-export function resolveInitialPublicView(search: string): PublicView {
+export function resolveInitialPublicView(search: string, pathname = '/'): PublicView {
   const params = new URLSearchParams(search || '');
   const view = params.get('view');
-  if (view === 'login' || params.get('autostart') === '1') return 'login';
   if (view === 'register' || view === 'signup') return 'register';
+  if (view === 'login' || params.get('autostart') === '1') return 'login';
+  const normalizedPath = (pathname || '/').trim().toLowerCase().replace(/\/+$/, '') || '/';
+  if (normalizedPath !== '/' && normalizedPath !== '/home') {
+    return 'login';
+  }
   return 'home';
 }
 

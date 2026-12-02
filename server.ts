@@ -7,6 +7,8 @@ import path from 'node:path';
 import { count, desc, eq } from 'drizzle-orm';
 import { createServer as createViteServer } from 'vite';
 import {
+  AccountLinkingRequiredError,
+  AccountNotFoundError,
   CSRF_COOKIE_NAME,
   SESSION_COOKIE_NAME,
   clearSessionCookie,
@@ -64,7 +66,7 @@ import {
   searchVerifiedLectures,
 } from './server/aiProviders.ts';
 import { registerLiveVoiceRoutes, setupLiveVoiceWebSocket } from './server/geminiLiveBridge.ts';
-import { db } from './src/db/index.ts';
+import { db, isTransientPgConnectionError, withDbRetry } from './src/db/index.ts';
 import { securityAuditLogs, userSessions, users } from './src/db/schema.ts';
 import {
   deleteUserAccount,
@@ -202,7 +204,7 @@ async function startServer() {
         res.json({ authenticated: false, user: null, sessionExpired: false, csrfToken });
         return;
       }
-      const resolved = await resolveSessionByRawToken(cookieToken);
+      const resolved = await resolveSessionByRawToken(cookieToken, { bypassCache: true });
       if (!resolved) {
         clearSessionCookie(req, res);
         res.json({ authenticated: false, user: null, sessionExpired: true, csrfToken });
@@ -214,7 +216,13 @@ async function startServer() {
       res.json({ authenticated: true, user: resolved.user, sessionExpired: false, csrfToken });
     } catch (err) {
       console.error('Session bootstrap error:', err);
-      res.status(500).json({ error: 'Could not check authentication session.' });
+      const status = isTransientPgConnectionError(err) ? 503 : 500;
+      res.status(status).json({
+        error:
+          status === 503
+            ? 'The service is waking up. Please try again in a moment.'
+            : 'Could not check authentication session.',
+      });
     }
   });
 
@@ -260,11 +268,13 @@ async function startServer() {
         return;
       }
 
-      const existing = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(eq(users.email, normalizedEmail))
-        .limit(1);
+      const existing = await withDbRetry(() =>
+        db
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.email, normalizedEmail))
+          .limit(1)
+      );
 
       if (existing[0]) {
         void recordSecurityAuditEvent({
@@ -287,21 +297,23 @@ async function startServer() {
       const now = new Date();
 
       // Never trust any client-supplied role or userId
-      await db.insert(users).values({
-        id: userId,
-        email: normalizedEmail,
-        passwordHash,
-        displayName: cleanName,
-        studentGoal: cleanGoal,
-        role: initialRole,
-        emailVerified: false,
-        mfaEnabled: false,
-        authProvider: 'email',
-        passwordChangedAt: now,
-        schemaVersion: 2,
-        createdAt: now,
-        updatedAt: now,
-      });
+      await withDbRetry(() =>
+        db.insert(users).values({
+          id: userId,
+          email: normalizedEmail,
+          passwordHash,
+          displayName: cleanName,
+          studentGoal: cleanGoal,
+          role: initialRole,
+          emailVerified: false,
+          mfaEnabled: false,
+          authProvider: 'email',
+          passwordChangedAt: now,
+          schemaVersion: 2,
+          createdAt: now,
+          updatedAt: now,
+        })
+      );
 
       await loadUserWorkspace(userId, { displayName: cleanName, studentGoal: cleanGoal });
 
@@ -323,6 +335,7 @@ async function startServer() {
 
       // Note: Session token is NEVER returned in JSON — transmitted strictly via HttpOnly cookie.
       res.status(201).json({
+        authenticated: true,
         user: serializePublicUser(
           {
             id: userId,
@@ -343,7 +356,13 @@ async function startServer() {
       });
     } catch (err) {
       console.error('Registration error:', err);
-      res.status(500).json({ error: 'Could not create your account. Please try again.' });
+      const status = isTransientPgConnectionError(err) ? 503 : 500;
+      res.status(status).json({
+        error:
+          status === 503
+            ? 'The database is waking up. Please try creating your account again in a moment.'
+            : 'Could not create your account. Please try again.',
+      });
     }
   });
 
@@ -363,14 +382,15 @@ async function startServer() {
         return;
       }
 
-      const { email, password, deviceLabel } = req.body as {
+      const { email, password, deviceLabel, rememberMe } = req.body as {
         email?: string;
         password?: string;
         deviceLabel?: string;
+        rememberMe?: boolean;
       };
 
-      if (!email || !password) {
-        res.status(400).json({ error: 'Email and password are required.' });
+      if (!email || !password || !isValidEmail(email)) {
+        res.status(400).json({ authenticated: false, error: 'Please enter a valid email address and password.' });
         return;
       }
 
@@ -389,6 +409,7 @@ async function startServer() {
           details: { retryAfterSec: preCheck.retryAfterSec, failures: preCheck.failureCount },
         });
         res.status(429).json({
+          authenticated: false,
           error: `Too many failed sign-in attempts. Access is temporarily paused for ${preCheck.retryAfterSec}s, or use password recovery.`,
           retryAfterSec: preCheck.retryAfterSec,
         });
@@ -399,20 +420,49 @@ async function startServer() {
         await sleepMs(preCheck.delayMs);
       }
 
-      const rows = await db
-        .select()
-        .from(users)
-        .where(eq(users.email, normalizedEmail))
-        .limit(1);
+      const rows = await withDbRetry(() =>
+        db
+          .select()
+          .from(users)
+          .where(eq(users.email, normalizedEmail))
+          .limit(1)
+      );
 
       const user = rows[0];
       // Always execute constant-time scrypt even if user does not exist (anti-timing-enumeration)
       const valid = await verifyPassword(password, user?.passwordHash ?? null);
 
-      if (!user || !user.passwordHash || !valid) {
+      if (!user) {
         const failDecision = loginFailureThrottle.recordFailure(throttleKey, DEFAULT_LOGIN_THROTTLE_CONFIG);
         void recordSecurityAuditEvent({
-          userId: user?.id ?? null,
+          userId: null,
+          actorEmail: normalizedEmail,
+          eventType: 'login_unregistered_rejected',
+          outcome: 'failure',
+          req,
+          details: { failureCount: failDecision.failureCount, locked: failDecision.locked },
+        });
+        if (failDecision.locked) {
+          res.setHeader('Retry-After', String(failDecision.retryAfterSec));
+          res.status(429).json({
+            authenticated: false,
+            error: `Too many failed sign-in attempts. Please wait ${failDecision.retryAfterSec}s or sign up for an account.`,
+            retryAfterSec: failDecision.retryAfterSec,
+          });
+          return;
+        }
+        res.status(401).json({
+          authenticated: false,
+          code: 'ACCOUNT_NOT_FOUND',
+          error: 'No account found. Please sign up first.',
+        });
+        return;
+      }
+
+      if (!user.passwordHash || !valid) {
+        const failDecision = loginFailureThrottle.recordFailure(throttleKey, DEFAULT_LOGIN_THROTTLE_CONFIG);
+        void recordSecurityAuditEvent({
+          userId: user.id,
           actorEmail: normalizedEmail,
           eventType: 'login_failed',
           outcome: 'failure',
@@ -422,13 +472,16 @@ async function startServer() {
         if (failDecision.locked) {
           res.setHeader('Retry-After', String(failDecision.retryAfterSec));
           res.status(429).json({
+            authenticated: false,
             error: `Too many failed sign-in attempts. Please wait ${failDecision.retryAfterSec}s or reset your password.`,
             retryAfterSec: failDecision.retryAfterSec,
           });
           return;
         }
-        // Generic non-enumerating error message
-        res.status(401).json({ error: 'Invalid email or password.' });
+        res.status(401).json({
+          authenticated: false,
+          error: 'Incorrect email or password.',
+        });
         return;
       }
 
@@ -444,6 +497,7 @@ async function startServer() {
           req,
         });
         res.json({
+          authenticated: false,
           mfaRequired: true,
           challengeToken,
           csrfToken,
@@ -457,7 +511,13 @@ async function startServer() {
       const ua = String(req.headers['user-agent'] || '');
       const session = await createUserSession(user.id, ua, deviceLabel);
       const csrfToken = ensureCsrfCookie(req, res);
-      setSessionCookie(req, res, session.rawToken);
+      setSessionCookie(req, res, session.rawToken, rememberMe !== false);
+
+      let freshVerificationCode: string | undefined;
+      if (!user.emailVerified && !process.env.SMTP_HOST) {
+        const issued = await createSingleUseAuthToken(user.id, 'email_verify');
+        freshVerificationCode = issued.rawCode;
+      }
 
       void recordSecurityAuditEvent({
         userId: user.id,
@@ -465,16 +525,25 @@ async function startServer() {
         eventType: 'login_success',
         outcome: 'success',
         req,
-        details: { sessionId: session.sessionId },
+        details: { sessionId: session.sessionId, emailVerified: user.emailVerified },
       });
 
       res.json({
+        authenticated: true,
         user: serializePublicUser(user, session.sessionId),
         csrfToken,
+        emailVerificationRequired: !user.emailVerified,
+        ...(freshVerificationCode ? { verificationCode: freshVerificationCode } : {}),
       });
     } catch (err) {
       console.error('Login error:', err);
-      res.status(500).json({ error: 'Sign-in failed. Please try again.' });
+      const status = isTransientPgConnectionError(err) ? 503 : 500;
+      res.status(status).json({
+        error:
+          status === 503
+            ? 'The database is waking up. Please try signing in again in a moment.'
+            : 'Sign-in failed. Please try again.',
+      });
     }
   });
 
@@ -505,7 +574,9 @@ async function startServer() {
         return;
       }
 
-      const userRows = await db.select().from(users).where(eq(users.id, challenge.userId)).limit(1);
+      const userRows = await withDbRetry(() =>
+        db.select().from(users).where(eq(users.id, challenge.userId)).limit(1)
+      );
       const user = userRows[0];
       if (!user || !user.mfaEnabled || !user.mfaSecretEncrypted) {
         res.status(401).json({ error: 'Invalid MFA state. Please sign in again.' });
@@ -530,10 +601,12 @@ async function startServer() {
           verified = true;
           usedRecoveryCode = true;
           remainingRecoveryCodes = recResult.remainingHashes.length;
-          await db
-            .update(users)
-            .set({ mfaRecoveryCodesJson: recResult.remainingHashes, updatedAt: new Date() })
-            .where(eq(users.id, user.id));
+          await withDbRetry(() =>
+            db
+              .update(users)
+              .set({ mfaRecoveryCodesJson: recResult.remainingHashes, updatedAt: new Date() })
+              .where(eq(users.id, user.id))
+          );
         }
       }
 
@@ -567,6 +640,7 @@ async function startServer() {
       });
 
       res.json({
+        authenticated: true,
         user: serializePublicUser(user, session.sessionId),
         csrfToken,
         usedRecoveryCode,
@@ -588,9 +662,14 @@ async function startServer() {
         return;
       }
 
-      const { idToken, deviceLabel } = req.body as { idToken?: string; deviceLabel?: string };
+      const { idToken, deviceLabel, intent } = req.body as {
+        idToken?: string;
+        deviceLabel?: string;
+        intent?: 'login' | 'signup';
+      };
+      const allowCreate = intent === 'signup';
       if (!idToken || typeof idToken !== 'string') {
-        res.status(400).json({ error: 'Missing Google authentication token.' });
+        res.status(400).json({ authenticated: false, error: 'Missing Google authentication token.' });
         return;
       }
 
@@ -598,17 +677,34 @@ async function startServer() {
       try {
         decoded = await adminAuth.verifyIdToken(idToken);
       } catch {
-        res.status(401).json({ error: 'Invalid or expired Google Sign-In token.' });
+        res.status(401).json({ authenticated: false, error: 'Invalid or expired Google Sign-In token.' });
         return;
       }
 
-      const email = decoded.email || `${decoded.uid}@users.sonal.local`;
+      if (!decoded.email || !isValidEmail(decoded.email)) {
+        res.status(401).json({
+          authenticated: false,
+          error: 'Google account did not provide a valid email address.',
+        });
+        return;
+      }
+
+      if (!decoded.email_verified) {
+        res.status(403).json({
+          authenticated: false,
+          error: 'Please verify your Google email address before continuing.',
+        });
+        return;
+      }
+
+      const email = decoded.email;
       const displayName = decoded.name || email.split('@')[0] || 'Student';
       const dbUser = await getOrCreateGoogleUser(
         decoded.uid,
         email,
         displayName,
-        Boolean(decoded.email_verified)
+        true,
+        { allowCreate }
       );
 
       await loadUserWorkspace(dbUser.id, {
@@ -620,6 +716,7 @@ async function startServer() {
         const { rawCode: challengeToken } = await createSingleUseAuthToken(dbUser.id, 'mfa_challenge');
         const csrfToken = ensureCsrfCookie(req, res);
         res.json({
+          authenticated: false,
           mfaRequired: true,
           challengeToken,
           csrfToken,
@@ -636,19 +733,44 @@ async function startServer() {
       void recordSecurityAuditEvent({
         userId: dbUser.id,
         actorEmail: dbUser.email,
-        eventType: 'google_login_success',
+        eventType: allowCreate ? 'google_signup_or_login_success' : 'google_login_success',
         outcome: 'success',
         req,
-        details: { sessionId: session.sessionId },
+        details: { sessionId: session.sessionId, intent: allowCreate ? 'signup' : 'login' },
       });
 
       res.json({
+        authenticated: true,
         user: serializePublicUser(dbUser, session.sessionId),
         csrfToken,
       });
     } catch (err) {
+      if (err instanceof AccountNotFoundError) {
+        void recordSecurityAuditEvent({
+          eventType: 'google_login_unregistered_rejected',
+          outcome: 'failure',
+          req,
+        });
+        res.status(err.statusCode).json({
+          authenticated: false,
+          code: err.code,
+          error: err.message,
+        });
+        return;
+      }
+      if (err instanceof AccountLinkingRequiredError) {
+        res.status(err.statusCode).json({ authenticated: false, error: err.message });
+        return;
+      }
       console.error('Google auth error:', err);
-      res.status(500).json({ error: 'Google Sign-In failed. Please try again.' });
+      const status = isTransientPgConnectionError(err) ? 503 : 500;
+      res.status(status).json({
+        authenticated: false,
+        error:
+          status === 503
+            ? 'The database is waking up. Please try Google Sign-In again in a moment.'
+            : 'Google Sign-In failed. Please try again.',
+      });
     }
   });
 
@@ -790,10 +912,12 @@ async function startServer() {
         return;
       }
 
-      await db
-        .update(users)
-        .set({ emailVerified: true, updatedAt: new Date() })
-        .where(eq(users.id, req.authUser!.id));
+      await withDbRetry(() =>
+        db
+          .update(users)
+          .set({ emailVerified: true, updatedAt: new Date() })
+          .where(eq(users.id, req.authUser!.id))
+      );
       invalidateUserSessionCache(req.authUser!.id);
 
       void recordSecurityAuditEvent({
@@ -817,10 +941,12 @@ async function startServer() {
     try {
       const secret = generateTotpSecret();
       const encrypted = encryptMfaSecret(secret);
-      await db
-        .update(users)
-        .set({ mfaPendingSecretEncrypted: encrypted, updatedAt: new Date() })
-        .where(eq(users.id, req.authUser!.id));
+      await withDbRetry(() =>
+        db
+          .update(users)
+          .set({ mfaPendingSecretEncrypted: encrypted, updatedAt: new Date() })
+          .where(eq(users.id, req.authUser!.id))
+      );
 
       const otpauthUri = buildOtpAuthUri(req.authUser!.email, secret, 'Tcmd.A');
       void recordSecurityAuditEvent({
@@ -859,7 +985,9 @@ async function startServer() {
         return;
       }
 
-      const rows = await db.select().from(users).where(eq(users.id, req.authUser!.id)).limit(1);
+      const rows = await withDbRetry(() =>
+        db.select().from(users).where(eq(users.id, req.authUser!.id)).limit(1)
+      );
       const user = rows[0];
       if (!user || !user.mfaPendingSecretEncrypted) {
         res.status(400).json({ error: 'Start MFA setup before verifying an enrollment code.' });
@@ -875,16 +1003,18 @@ async function startServer() {
       const recoveryCodes = generateRecoveryCodes(8);
       const hashedRecoveryCodes = recoveryCodes.map((rc) => hashRecoveryCode(user.id, rc));
 
-      await db
-        .update(users)
-        .set({
-          mfaEnabled: true,
-          mfaSecretEncrypted: user.mfaPendingSecretEncrypted,
-          mfaPendingSecretEncrypted: null,
-          mfaRecoveryCodesJson: hashedRecoveryCodes,
-          updatedAt: new Date(),
-        })
-        .where(eq(users.id, user.id));
+      await withDbRetry(() =>
+        db
+          .update(users)
+          .set({
+            mfaEnabled: true,
+            mfaSecretEncrypted: user.mfaPendingSecretEncrypted,
+            mfaPendingSecretEncrypted: null,
+            mfaRecoveryCodesJson: hashedRecoveryCodes,
+            updatedAt: new Date(),
+          })
+          .where(eq(users.id, user.id))
+      );
 
       invalidateUserSessionCache(user.id);
       void recordSecurityAuditEvent({
@@ -910,7 +1040,9 @@ async function startServer() {
   app.post('/api/auth/mfa/disable', requireUserAuth, requireVerifiedEmail, async (req: AuthRequest, res) => {
     try {
       const { currentPassword, code } = req.body as { currentPassword?: string; code?: string };
-      const rows = await db.select().from(users).where(eq(users.id, req.authUser!.id)).limit(1);
+      const rows = await withDbRetry(() =>
+        db.select().from(users).where(eq(users.id, req.authUser!.id)).limit(1)
+      );
       const user = rows[0];
       if (!user || !user.mfaEnabled || !user.mfaSecretEncrypted) {
         res.status(400).json({ error: 'MFA is not currently enabled on this account.' });
@@ -939,16 +1071,18 @@ async function startServer() {
         return;
       }
 
-      await db
-        .update(users)
-        .set({
-          mfaEnabled: false,
-          mfaSecretEncrypted: null,
-          mfaPendingSecretEncrypted: null,
-          mfaRecoveryCodesJson: null,
-          updatedAt: new Date(),
-        })
-        .where(eq(users.id, user.id));
+      await withDbRetry(() =>
+        db
+          .update(users)
+          .set({
+            mfaEnabled: false,
+            mfaSecretEncrypted: null,
+            mfaPendingSecretEncrypted: null,
+            mfaRecoveryCodesJson: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(users.id, user.id))
+      );
 
       invalidateUserSessionCache(user.id);
       void recordSecurityAuditEvent({
@@ -969,7 +1103,9 @@ async function startServer() {
   app.post('/api/auth/mfa/recovery-codes/regenerate', requireUserAuth, requireVerifiedEmail, async (req: AuthRequest, res) => {
     try {
       const { currentPassword, code } = req.body as { currentPassword?: string; code?: string };
-      const rows = await db.select().from(users).where(eq(users.id, req.authUser!.id)).limit(1);
+      const rows = await withDbRetry(() =>
+        db.select().from(users).where(eq(users.id, req.authUser!.id)).limit(1)
+      );
       const user = rows[0];
       if (!user || !user.mfaEnabled || !user.mfaSecretEncrypted) {
         res.status(400).json({ error: 'Enable MFA before regenerating recovery codes.' });
@@ -990,10 +1126,12 @@ async function startServer() {
 
       const recoveryCodes = generateRecoveryCodes(8);
       const hashed = recoveryCodes.map((rc) => hashRecoveryCode(user.id, rc));
-      await db
-        .update(users)
-        .set({ mfaRecoveryCodesJson: hashed, updatedAt: new Date() })
-        .where(eq(users.id, user.id));
+      await withDbRetry(() =>
+        db
+          .update(users)
+          .set({ mfaRecoveryCodesJson: hashed, updatedAt: new Date() })
+          .where(eq(users.id, user.id))
+      );
 
       void recordSecurityAuditEvent({
         userId: user.id,
@@ -1028,7 +1166,9 @@ async function startServer() {
         mfaCode?: string;
       };
 
-      const rows = await db.select().from(users).where(eq(users.id, req.authUser!.id)).limit(1);
+      const rows = await withDbRetry(() =>
+        db.select().from(users).where(eq(users.id, req.authUser!.id)).limit(1)
+      );
       const user = rows[0];
       if (!user) {
         res.status(404).json({ error: 'Account not found.' });
@@ -1066,10 +1206,12 @@ async function startServer() {
 
       const nextHash = await hashPassword(newPassword!);
       const now = new Date();
-      await db
-        .update(users)
-        .set({ passwordHash: nextHash, passwordChangedAt: now, updatedAt: now })
-        .where(eq(users.id, user.id));
+      await withDbRetry(() =>
+        db
+          .update(users)
+          .set({ passwordHash: nextHash, passwordChangedAt: now, updatedAt: now })
+          .where(eq(users.id, user.id))
+      );
 
       // Revoke all other device sessions on password change
       const revokedOthers = await revokeOtherUserSessions(user.id, req.authUser!.sessionId);
@@ -1129,11 +1271,13 @@ async function startServer() {
         return;
       }
 
-      const rows = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(eq(users.email, normalizedEmail))
-        .limit(1);
+      const rows = await withDbRetry(() =>
+        db
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.email, normalizedEmail))
+          .limit(1)
+      );
 
       const genericMessage =
         'If an account matches this email, a single-use password recovery code has been issued (valid for 30 minutes).';
@@ -1199,11 +1343,13 @@ async function startServer() {
         return;
       }
 
-      const rows = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(eq(users.email, normalizedEmail))
-        .limit(1);
+      const rows = await withDbRetry(() =>
+        db
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.email, normalizedEmail))
+          .limit(1)
+      );
 
       if (!rows[0]) {
         res.status(400).json({ error: 'Invalid or expired recovery code.' });
@@ -1225,10 +1371,12 @@ async function startServer() {
 
       const nextHash = await hashPassword(newPassword!);
       const now = new Date();
-      await db
-        .update(users)
-        .set({ passwordHash: nextHash, passwordChangedAt: now, updatedAt: now })
-        .where(eq(users.id, rows[0].id));
+      await withDbRetry(() =>
+        db
+          .update(users)
+          .set({ passwordHash: nextHash, passwordChangedAt: now, updatedAt: now })
+          .where(eq(users.id, rows[0].id))
+      );
 
       // Revoke all active sessions & clear any temporary login lockouts so legitimate user recovers immediately
       await revokeOtherUserSessions(rows[0].id, null);
@@ -1263,7 +1411,9 @@ async function startServer() {
         return;
       }
 
-      const userRows = await db.select().from(users).where(eq(users.id, req.authUser!.id)).limit(1);
+      const userRows = await withDbRetry(() =>
+        db.select().from(users).where(eq(users.id, req.authUser!.id)).limit(1)
+      );
       const user = userRows[0];
       if (!user) {
         res.status(404).json({ error: 'Account not found.' });
@@ -1308,19 +1458,21 @@ async function startServer() {
   // Personal security event feed (strictly scoped to req.authUser!.id)
   app.get('/api/security/audit-logs', requireUserAuth, async (req: AuthRequest, res) => {
     try {
-      const logs = await db
-        .select({
-          id: securityAuditLogs.id,
-          eventType: securityAuditLogs.eventType,
-          outcome: securityAuditLogs.outcome,
-          ipAddress: securityAuditLogs.ipAddress,
-          detailsJson: securityAuditLogs.detailsJson,
-          createdAt: securityAuditLogs.createdAt,
-        })
-        .from(securityAuditLogs)
-        .where(eq(securityAuditLogs.userId, req.authUser!.id))
-        .orderBy(desc(securityAuditLogs.createdAt))
-        .limit(30);
+      const logs = await withDbRetry(() =>
+        db
+          .select({
+            id: securityAuditLogs.id,
+            eventType: securityAuditLogs.eventType,
+            outcome: securityAuditLogs.outcome,
+            ipAddress: securityAuditLogs.ipAddress,
+            detailsJson: securityAuditLogs.detailsJson,
+            createdAt: securityAuditLogs.createdAt,
+          })
+          .from(securityAuditLogs)
+          .where(eq(securityAuditLogs.userId, req.authUser!.id))
+          .orderBy(desc(securityAuditLogs.createdAt))
+          .limit(30)
+      );
 
       res.json({
         logs: logs.map((l) => ({

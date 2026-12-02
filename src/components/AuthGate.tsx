@@ -103,7 +103,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ initialMode = 'login', onBac
     setInfoMsg(null);
     setSubmitting(true);
     try {
-      const res = await loginWithEmail(email, password);
+      const res = await loginWithEmail(email, password, rememberMe);
       if (res.mfaRequired && res.challengeToken) {
         setMfaChallengeToken(res.challengeToken);
         setMfaCodeInput('');
@@ -113,7 +113,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ initialMode = 'login', onBac
         return;
       }
       if (!res.ok) {
-        setErrorMsg(res.error || 'Could not sign in. Please check your credentials.');
+        setErrorMsg(res.error || 'Incorrect email or password.');
       }
     } finally {
       setSubmitting(false);
@@ -222,7 +222,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ initialMode = 'login', onBac
     setInfoMsg(null);
     setSubmitting(true);
     try {
-      const res = await loginWithGoogleAccount();
+      const res = await loginWithGoogleAccount(mode === 'register' ? 'signup' : 'login');
       if (res.mfaRequired && res.challengeToken) {
         setMfaChallengeToken(res.challengeToken);
         setMfaCodeInput('');

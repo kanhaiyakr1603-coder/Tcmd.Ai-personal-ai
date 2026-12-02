@@ -79,7 +79,10 @@ const AppShell: React.FC = () => {
   } = useSonal();
 
   const [publicView, setPublicView] = useState<PublicView>(() =>
-    resolveInitialPublicView(typeof window !== 'undefined' ? window.location.search : '')
+    resolveInitialPublicView(
+      typeof window !== 'undefined' ? window.location.search : '',
+      typeof window !== 'undefined' ? window.location.pathname : '/'
+    )
   );
   const [minSplashElapsed, setMinSplashElapsed] = useState<boolean>(() =>
     shouldBypassSplashDelay(typeof window !== 'undefined' ? window.location.search : '')

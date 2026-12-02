@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import type express from 'express';
 import {
+  AccountLinkingRequiredError,
+  AccountNotFoundError,
   generateOpaqueToken,
   generateShortCode,
   hashPassword,
@@ -44,6 +46,17 @@ test('password hashing uses salted scrypt and verifies securely', async () => {
   assert.equal(await verifyPassword('Amber Falcon Orbit Compass', hash1), true);
   assert.equal(await verifyPassword('Wrong Passphrase 2026', hash1), false);
   assert.equal(await verifyPassword('Amber Falcon Orbit Compass', null), false);
+});
+
+test('AccountNotFoundError and AccountLinkingRequiredError expose expected HTTP statuses and codes', () => {
+  const notFound = new AccountNotFoundError();
+  assert.equal(notFound.statusCode, 401);
+  assert.equal(notFound.code, 'ACCOUNT_NOT_FOUND');
+  assert.equal(notFound.message, 'No account found. Please sign up first.');
+
+  const linkRequired = new AccountLinkingRequiredError('Conflict');
+  assert.equal(linkRequired.statusCode, 409);
+  assert.equal(linkRequired.message, 'Conflict');
 });
 
 test('NIST 12+ character passphrase policy rejects short, weak, and breached passwords while allowing passphrases', () => {

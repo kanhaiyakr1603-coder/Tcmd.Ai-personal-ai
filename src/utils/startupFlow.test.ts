@@ -21,10 +21,16 @@ test('startup timing bounds guarantee brief ~1s splash and prevent indefinite ha
 
 test('resolveInitialPublicView maps query params accurately and defaults to home', () => {
   assert.equal(resolveInitialPublicView(''), 'home');
+  assert.equal(resolveInitialPublicView('', '/'), 'home');
+  assert.equal(resolveInitialPublicView('', '/dashboard'), 'login');
+  assert.equal(resolveInitialPublicView('', '/tasks'), 'login');
+  assert.equal(resolveInitialPublicView('', '/settings'), 'login');
   assert.equal(resolveInitialPublicView('?view=login'), 'login');
   assert.equal(resolveInitialPublicView('?autostart=1'), 'login');
   assert.equal(resolveInitialPublicView('?view=register'), 'register');
   assert.equal(resolveInitialPublicView('?view=signup'), 'register');
+  assert.equal(resolveInitialPublicView('?view=signup&autostart=1'), 'register');
+  assert.equal(resolveInitialPublicView('?view=signup', '/dashboard'), 'register');
   assert.equal(shouldBypassSplashDelay(''), false);
   assert.equal(shouldBypassSplashDelay('?autostart=1'), true);
 });

@@ -1,5 +1,5 @@
 import { and, desc, eq } from 'drizzle-orm';
-import { db, withUserDb } from './index.ts';
+import { db, withDbRetry, withUserDb } from './index.ts';
 import {
   aiInteractions,
   auditLogs,
@@ -197,7 +197,9 @@ export async function loadUserWorkspace(
     });
 
     if (!loaded) {
-      const userRows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+      const userRows = await withDbRetry(() =>
+        db.select().from(users).where(eq(users.id, userId)).limit(1)
+      );
       const displayName = profileDefaults?.displayName || userRows[0]?.displayName || 'Student';
       const studentGoal = profileDefaults?.studentGoal || userRows[0]?.studentGoal || 'AI/ML Engineer';
       const starter = buildStarterStateForUser(displayName, studentGoal);
@@ -778,7 +780,9 @@ export async function deleteUserTaskById(userId: string, itemId: string): Promis
 
 export async function resetUserWorkspace(userId: string): Promise<WorkspaceEnvelope> {
   try {
-    const userRows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+    const userRows = await withDbRetry(() =>
+      db.select().from(users).where(eq(users.id, userId)).limit(1)
+    );
     const displayName = userRows[0]?.displayName || 'Student';
     const studentGoal = userRows[0]?.studentGoal || 'AI/ML Engineer';
 
@@ -1030,21 +1034,23 @@ export async function queryUserActivityHistory(userId: string, filters: Activity
 
 export async function exportUserAccountData(userId: string) {
   try {
-    const [userRow] = await db
-      .select({
-        id: users.id,
-        email: users.email,
-        displayName: users.displayName,
-        studentGoal: users.studentGoal,
-        role: users.role,
-        emailVerified: users.emailVerified,
-        mfaEnabled: users.mfaEnabled,
-        authProvider: users.authProvider,
-        createdAt: users.createdAt,
-      })
-      .from(users)
-      .where(eq(users.id, userId))
-      .limit(1);
+    const [userRow] = await withDbRetry(() =>
+      db
+        .select({
+          id: users.id,
+          email: users.email,
+          displayName: users.displayName,
+          studentGoal: users.studentGoal,
+          role: users.role,
+          emailVerified: users.emailVerified,
+          mfaEnabled: users.mfaEnabled,
+          authProvider: users.authProvider,
+          createdAt: users.createdAt,
+        })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1)
+    );
 
     const workspace = await loadUserWorkspace(userId);
     const history = await queryUserActivityHistory(userId, { page: 1, pageSize: 100 });

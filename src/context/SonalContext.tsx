@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createInitialState } from '../data/seedData';
 import { apiFetch, setCsrfToken } from '../lib/apiClient';
-import { getFreshFirebaseIdTokenIfSignedIn, signInWithGoogle, signOutFirebase } from '../lib/firebase';
+import { signInWithGoogle, signOutFirebase } from '../lib/firebase';
 import {
   SESSION_BOOTSTRAP_TIMEOUT_MS,
   type SessionResolutionReason,
@@ -145,13 +145,14 @@ interface SonalContextValue {
   }) => Promise<{ ok: boolean; error?: string }>;
   loginWithEmail: (
     email: string,
-    password: string
+    password: string,
+    rememberMe?: boolean
   ) => Promise<{ ok: boolean; mfaRequired?: boolean; challengeToken?: string; message?: string; error?: string }>;
   verifyMfaChallenge: (
     challengeToken: string,
     code: string
   ) => Promise<{ ok: boolean; usedRecoveryCode?: boolean; remainingRecoveryCodes?: number; error?: string }>;
-  loginWithGoogleAccount: () => Promise<{
+  loginWithGoogleAccount: (intent?: 'login' | 'signup') => Promise<{
     ok: boolean;
     mfaRequired?: boolean;
     challengeToken?: string;
@@ -583,7 +584,8 @@ export const SonalProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const loadWorkspaceForUser = useCallback(
-    async (user: AuthAccountUser) => {
+    async (user: AuthAccountUser, options?: { allowOfflineCache?: boolean }): Promise<boolean> => {
+      const allowOfflineCache = options?.allowOfflineCache !== false;
       // Remove any legacy shared storage keys to prevent cross-account bleed
       for (const k of LEGACY_KEYS) {
         try {
@@ -602,7 +604,7 @@ export const SonalProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         window.clearTimeout(timeoutId);
         if (res.status === 401) {
           handleUnauthorizedSession('expired');
-          return;
+          return false;
         }
         if (res.ok) {
           const envelope = (await res.json()) as {
@@ -627,7 +629,7 @@ export const SonalProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 latestStateRef.current = resolvedState;
                 hydratedUserIdRef.current = user.id;
                 await pushStateToServer(user.id, resolvedState);
-                return;
+                return true;
               }
             } catch {
               localStorage.removeItem(getUserPendingKey(user.id));
@@ -645,10 +647,14 @@ export const SonalProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           } catch {
             // ignore quota
           }
-          return;
+          return true;
         }
+        return false;
       } catch {
-        // Offline fallback strictly scoped to THIS userId
+        if (!allowOfflineCache) {
+          return false;
+        }
+        // Offline fallback strictly scoped to THIS server-verified userId
         try {
           const cached = localStorage.getItem(getUserCacheKey(user.id));
           if (cached) {
@@ -660,13 +666,14 @@ export const SonalProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               latestStateRef.current = migrated;
               hydratedUserIdRef.current = user.id;
               setSyncStatus('offline');
-              return;
+              return true;
             }
           }
         } catch {
           // ignore
         }
         setSyncStatus('offline');
+        return true;
       } finally {
         window.clearTimeout(timeoutId);
         setLoading(false);
@@ -707,57 +714,30 @@ export const SonalProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setCsrfToken(data.csrfToken);
         }
 
-        if (data.authenticated && data.user) {
-          setAccountUser(data.user);
-          accountUserRef.current = data.user;
-          setSessionResolutionReason('restored');
-          setStartupOffline(false);
-          await loadWorkspaceForUser(data.user);
-          if (!isCancelled()) {
+        if (data.authenticated && data.user && data.user.id && data.user.sessionId) {
+          const hydrated = await loadWorkspaceForUser(data.user, { allowOfflineCache: true });
+          if (isCancelled()) return;
+          if (hydrated) {
+            setAccountUser(data.user);
+            accountUserRef.current = data.user;
+            setSessionResolutionReason('restored');
+            setStartupOffline(false);
             void refreshSessions();
             void refreshProviders();
             void refreshSecurityAuditLogs();
+            return;
           }
+          setAccountUser(null);
+          accountUserRef.current = null;
+          setSessionResolutionReason('expired');
+          setStartupOffline(false);
+          setLoading(false);
           return;
         }
 
-        // If cookie session is missing/expired, attempt silent refresh-token recovery
-        // strictly if Firebase Auth holds a persisted signed-in Google session (never bypasses MFA)
-        const refreshedGoogleIdToken = await getFreshFirebaseIdTokenIfSignedIn(1000);
-        if (refreshedGoogleIdToken && !isCancelled()) {
-          const refreshController = new AbortController();
-          const refreshTimeout = window.setTimeout(() => refreshController.abort(), 3000);
-          try {
-            const googleRes = await apiFetch('/api/auth/google', {
-              method: 'POST',
-              body: JSON.stringify({ idToken: refreshedGoogleIdToken }),
-              signal: refreshController.signal,
-            });
-            window.clearTimeout(refreshTimeout);
-            if (!isCancelled() && googleRes.ok) {
-              const googleData = (await googleRes.json()) as {
-                user?: AuthAccountUser;
-                csrfToken?: string;
-                mfaRequired?: boolean;
-              };
-              if (googleData.csrfToken) setCsrfToken(googleData.csrfToken);
-              if (googleData.user && !googleData.mfaRequired) {
-                setAccountUser(googleData.user);
-                accountUserRef.current = googleData.user;
-                setSessionResolutionReason('restored');
-                setStartupOffline(false);
-                await loadWorkspaceForUser(googleData.user);
-                if (!isCancelled()) {
-                  void refreshSessions();
-                  void refreshProviders();
-                  void refreshSecurityAuditLogs();
-                }
-                return;
-              }
-            }
-          } catch {
-            window.clearTimeout(refreshTimeout);
-          }
+        // Never bypass expired, revoked, or missing server sessions via silent client-side tokens
+        if (data.sessionExpired) {
+          void signOutFirebase().catch(() => undefined);
         }
 
         if (!isCancelled()) {
@@ -942,13 +922,22 @@ export const SonalProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // ---------- Authentication Flows ----------
 
   const completeAuthenticatedEntry = useCallback(
-    async (user: AuthAccountUser, options?: { showVerifyScreen?: boolean; toastText?: string }) => {
+    async (user: AuthAccountUser, options?: { showVerifyScreen?: boolean; toastText?: string }): Promise<boolean> => {
+      if (!user || !user.id || !user.sessionId) {
+        return false;
+      }
+      // Verify the server accepts the newly issued HttpOnly session cookie before entering dashboard
+      const hydrated = await loadWorkspaceForUser(user, { allowOfflineCache: false });
+      if (!hydrated) {
+        setAccountUser(null);
+        accountUserRef.current = null;
+        return false;
+      }
       setAccountUser(user);
       accountUserRef.current = user;
       setSessionResolutionReason('restored');
       setStartupOffline(false);
       setShowVerificationGate(Boolean(options?.showVerifyScreen && !user.emailVerified));
-      await loadWorkspaceForUser(user);
       void refreshSessions();
       void refreshProviders();
       void refreshSecurityAuditLogs();
@@ -956,6 +945,7 @@ export const SonalProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (options?.toastText) {
         showToast(options.toastText);
       }
+      return true;
     },
     [loadWorkspaceForUser, refreshProviders, refreshSecurityAuditLogs, refreshSessions, showToast]
   );
@@ -967,23 +957,27 @@ export const SonalProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           method: 'POST',
           body: JSON.stringify(input),
         });
-        const data = (await res.json()) as {
+        const data = (await res.json().catch(() => ({}))) as {
+          authenticated?: boolean;
           user?: AuthAccountUser;
           csrfToken?: string;
           verificationCode?: string;
           error?: string;
         };
-        if (!res.ok || !data.user) {
+        if (data.csrfToken) setCsrfToken(data.csrfToken);
+        if (!res.ok || data.authenticated !== true || !data.user?.id || !data.user?.sessionId) {
           return { ok: false, error: data.error || 'Registration failed.' };
         }
-        if (data.csrfToken) setCsrfToken(data.csrfToken);
         if (data.verificationCode) {
           setPendingVerificationCode(data.verificationCode);
         }
-        await completeAuthenticatedEntry(data.user, {
+        const entered = await completeAuthenticatedEntry(data.user, {
           showVerifyScreen: !data.user.emailVerified,
           toastText: `Account created for ${data.user.displayName}. Please verify your email address.`,
         });
+        if (!entered) {
+          return { ok: false, error: 'Account was created, but your session could not be verified. Please sign in.' };
+        }
         return { ok: true };
       } catch {
         return { ok: false, error: 'Network error while creating account.' };
@@ -993,13 +987,109 @@ export const SonalProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const loginWithEmail = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string, rememberMe = true) => {
       try {
         const res = await apiFetch('/api/auth/login', {
           method: 'POST',
-          body: JSON.stringify({ email, password }),
+          body: JSON.stringify({ email, password, rememberMe }),
         });
-        const data = (await res.json()) as {
+        const data = (await res.json().catch(() => ({}))) as {
+          authenticated?: boolean;
+          user?: AuthAccountUser;
+          csrfToken?: string;
+          mfaRequired?: boolean;
+          challengeToken?: string;
+          emailVerificationRequired?: boolean;
+          verificationCode?: string;
+          message?: string;
+          error?: string;
+        };
+        if (data.csrfToken) setCsrfToken(data.csrfToken);
+        if (res.ok && data.mfaRequired && data.challengeToken) {
+          return {
+            ok: true,
+            mfaRequired: true,
+            challengeToken: data.challengeToken,
+            message: data.message,
+          };
+        }
+        if (!res.ok || data.authenticated !== true || !data.user?.id || !data.user?.sessionId) {
+          return { ok: false, error: data.error || 'Incorrect email or password.' };
+        }
+        setPendingVerificationCode(data.verificationCode || null);
+        const needsVerification = Boolean(data.emailVerificationRequired || !data.user.emailVerified);
+        const entered = await completeAuthenticatedEntry(data.user, {
+          showVerifyScreen: needsVerification,
+          toastText: needsVerification
+            ? 'Please verify your email address to unlock full account security.'
+            : `Welcome back, ${data.user.displayName}. Personal data restored.`,
+        });
+        if (!entered) {
+          return { ok: false, error: 'Session verification failed. Please ensure cookies are enabled and try again.' };
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Network error while signing in.' };
+      }
+    },
+    [completeAuthenticatedEntry]
+  );
+
+  const verifyMfaChallenge = useCallback(
+    async (challengeToken: string, code: string) => {
+      try {
+        const res = await apiFetch('/api/auth/mfa/verify', {
+          method: 'POST',
+          body: JSON.stringify({ challengeToken, code }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          authenticated?: boolean;
+          user?: AuthAccountUser;
+          csrfToken?: string;
+          usedRecoveryCode?: boolean;
+          remainingRecoveryCodes?: number;
+          error?: string;
+        };
+        if (data.csrfToken) setCsrfToken(data.csrfToken);
+        if (!res.ok || data.authenticated !== true || !data.user?.id || !data.user?.sessionId) {
+          return { ok: false, error: data.error || 'Invalid verification code.' };
+        }
+        setPendingVerificationCode(null);
+        const entered = await completeAuthenticatedEntry(data.user, {
+          showVerifyScreen: false,
+          toastText: data.usedRecoveryCode
+            ? `Signed in with recovery code (${data.remainingRecoveryCodes ?? 0} remaining).`
+            : `Welcome back, ${data.user.displayName}. MFA verified.`,
+        });
+        if (!entered) {
+          return { ok: false, error: 'Session verification failed. Please try signing in again.' };
+        }
+        return {
+          ok: true,
+          usedRecoveryCode: data.usedRecoveryCode,
+          remainingRecoveryCodes: data.remainingRecoveryCodes,
+        };
+      } catch {
+        return { ok: false, error: 'Network error verifying MFA code.' };
+      }
+    },
+    [completeAuthenticatedEntry]
+  );
+
+  const loginWithGoogleAccount = useCallback(
+    async (intent: 'login' | 'signup' = 'login') => {
+      try {
+        const cred = await signInWithGoogle();
+        if (!cred.user) {
+          return { ok: false, error: 'Google Sign-In did not return a user.' };
+        }
+        const idToken = await cred.user.getIdToken();
+        const res = await apiFetch('/api/auth/google', {
+          method: 'POST',
+          body: JSON.stringify({ idToken, intent }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          authenticated?: boolean;
           user?: AuthAccountUser;
           csrfToken?: string;
           mfaRequired?: boolean;
@@ -1016,104 +1106,31 @@ export const SonalProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             message: data.message,
           };
         }
-        if (!res.ok || !data.user) {
-          return { ok: false, error: data.error || 'Invalid email or password.' };
+        if (!res.ok || data.authenticated !== true || !data.user?.id || !data.user?.sessionId) {
+          // Clear temporary client-side Firebase session when backend rejects unregistered or ineligible account
+          await signOutFirebase().catch(() => undefined);
+          return { ok: false, error: data.error || 'Could not complete Google Sign-In.' };
         }
         setPendingVerificationCode(null);
-        await completeAuthenticatedEntry(data.user, {
+        const entered = await completeAuthenticatedEntry(data.user, {
           showVerifyScreen: false,
-          toastText: `Welcome back, ${data.user.displayName}. Personal data restored.`,
+          toastText: `Signed in as ${data.user.displayName}. Personal data synced.`,
         });
+        if (!entered) {
+          await signOutFirebase().catch(() => undefined);
+          return { ok: false, error: 'Session verification failed. Please try signing in again.' };
+        }
         return { ok: true };
-      } catch {
-        return { ok: false, error: 'Network error while signing in.' };
-      }
-    },
-    [completeAuthenticatedEntry]
-  );
-
-  const verifyMfaChallenge = useCallback(
-    async (challengeToken: string, code: string) => {
-      try {
-        const res = await apiFetch('/api/auth/mfa/verify', {
-          method: 'POST',
-          body: JSON.stringify({ challengeToken, code }),
-        });
-        const data = (await res.json()) as {
-          user?: AuthAccountUser;
-          csrfToken?: string;
-          usedRecoveryCode?: boolean;
-          remainingRecoveryCodes?: number;
-          error?: string;
-        };
-        if (data.csrfToken) setCsrfToken(data.csrfToken);
-        if (!res.ok || !data.user) {
-          return { ok: false, error: data.error || 'Invalid verification code.' };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('popup-closed-by-user')) {
+          return { ok: false };
         }
-        setPendingVerificationCode(null);
-        await completeAuthenticatedEntry(data.user, {
-          showVerifyScreen: false,
-          toastText: data.usedRecoveryCode
-            ? `Signed in with recovery code (${data.remainingRecoveryCodes ?? 0} remaining).`
-            : `Welcome back, ${data.user.displayName}. MFA verified.`,
-        });
-        return {
-          ok: true,
-          usedRecoveryCode: data.usedRecoveryCode,
-          remainingRecoveryCodes: data.remainingRecoveryCodes,
-        };
-      } catch {
-        return { ok: false, error: 'Network error verifying MFA code.' };
+        return { ok: false, error: 'Unable to complete Google Sign-In. Please allow popups and try again.' };
       }
     },
     [completeAuthenticatedEntry]
   );
-
-  const loginWithGoogleAccount = useCallback(async () => {
-    try {
-      const cred = await signInWithGoogle();
-      if (!cred.user) {
-        return { ok: false, error: 'Google Sign-In did not return a user.' };
-      }
-      const idToken = await cred.user.getIdToken();
-      const res = await apiFetch('/api/auth/google', {
-        method: 'POST',
-        body: JSON.stringify({ idToken }),
-      });
-      const data = (await res.json()) as {
-        user?: AuthAccountUser;
-        csrfToken?: string;
-        mfaRequired?: boolean;
-        challengeToken?: string;
-        message?: string;
-        error?: string;
-      };
-      if (data.csrfToken) setCsrfToken(data.csrfToken);
-      if (res.ok && data.mfaRequired && data.challengeToken) {
-        return {
-          ok: true,
-          mfaRequired: true,
-          challengeToken: data.challengeToken,
-          message: data.message,
-        };
-      }
-      if (!res.ok || !data.user) {
-        return { ok: false, error: data.error || 'Could not complete Google Sign-In.' };
-      }
-      setPendingVerificationCode(null);
-      await completeAuthenticatedEntry(data.user, {
-        showVerifyScreen: false,
-        toastText: `Signed in as ${data.user.displayName}. Personal data synced.`,
-      });
-      return { ok: true };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('popup-closed-by-user')) {
-        return { ok: false };
-      }
-      return { ok: false, error: 'Unable to complete Google Sign-In. Please allow popups and try again.' };
-    }
-  }, [completeAuthenticatedEntry]);
 
   const logoutCurrentDevice = useCallback(async () => {
     const current = accountUserRef.current;
